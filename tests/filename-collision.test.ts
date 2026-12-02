@@ -68,11 +68,11 @@ describe("writeMarkdownFile filename collision", () => {
 
     // Writing a new note with the same title but a valid source must NOT throw
     // and must save to Same Title-2.md (malformed neighbor treated as "different source")
-    let result: string;
+    let result: string | undefined;
     expect(() => {
       result = writeMarkdownFile(tmpDir, meta("https://example.com"), "New Content", ["clippings"]);
     }).not.toThrow();
     expect(existsSync(join(tmpDir, "Same Title-2.md"))).toBe(true);
-    expect(result!).toBe(join(tmpDir, "Same Title-2.md"));
+    expect(result).toBe(join(tmpDir, "Same Title-2.md"));
   });
 });

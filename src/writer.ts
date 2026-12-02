@@ -4,6 +4,7 @@ import yaml from "js-yaml";
 import type { Metadata } from "./types.js";
 
 const UNSAFE_CHARS = /[/\\:*?"<>|]/g;
+// eslint-disable-next-line no-control-regex -- matching control characters is the purpose of this regex
 const CONTROL_CHARS = /[\x00-\x1f\x7f]/g;
 const MAX_FILENAME_LENGTH = 200;
 

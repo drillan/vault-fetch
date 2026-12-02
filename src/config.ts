@@ -142,7 +142,7 @@ function loadConfigFile(configPath: string): FileConfig {
     }
   }
 
-  return config as FileConfig;
+  return config;
 }
 
 export function resolveProxy(
