@@ -1,4 +1,4 @@
-import { launch } from "cloakbrowser";
+import { launchBrowser, toContextProxy } from "./browser.js";
 import type { BrowserContext } from "playwright-core";
 import type { FetchResult, ResolvedConfig } from "./types.js";
 import { getSessionPath, sessionExists } from "./session.js";
@@ -56,13 +56,13 @@ export async function fetchPage(
   config: ResolvedConfig,
   sessionsDir: string,
 ): Promise<FetchResult> {
-  const browser = await launch({
-    headless: !config.headed,
-    ...(config.proxy !== null && { proxy: config.proxy }),
-  });
+  const browser = await launchBrowser({ headless: !config.headed });
 
   try {
     const contextOptions: Parameters<typeof browser.newContext>[0] = {};
+    if (config.proxy !== null) {
+      contextOptions.proxy = toContextProxy(config.proxy);
+    }
 
     // Load session if available and not disabled
     if (!config.noSession && sessionExists(url, sessionsDir)) {

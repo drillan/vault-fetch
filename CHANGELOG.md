@@ -4,7 +4,14 @@
 
 ### Changed
 
-- Upgrade CloakBrowser from 0.3.18 to 0.6.5 (stealth Chromium binary v145 → v146). Pinned to 0.6.5 because it is the last release that runs without a license key; CloakBrowser 0.7.0+ requires a key on every launch
+- Upgrade CloakBrowser from 0.3.18 to 0.6.5 (stealth Chromium binary v145 → v146 on Linux x64 / Windows x64; macOS stays on v145). Pinned to 0.6.5 because it is the last release that runs without a license key; CloakBrowser 0.7.0+ requires a key on every launch
+- Browser binary auto-update is disabled (`CLOAKBROWSER_AUTO_UPDATE=false` is set at launch) so the pinned binary is not replaced by a newer build that may require a key
+- `engines.node` is now `^20.19.0 || >=22.12.0`, matching CloakBrowser 0.6.5
+- The proxy is now applied per browser context instead of at browser launch
+
+### Fixed
+
+- With an authenticated proxy, PDF downloads via `context.request` bypassed the proxy and the proxy credentials appeared in the Chrome process command line (CloakBrowser 0.6.5 passes such proxies as a `--proxy-server` flag)
 
 ## [0.5.1] - 2026-06-01
 

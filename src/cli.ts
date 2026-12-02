@@ -165,7 +165,7 @@ program
   .option("--timeout <seconds>", "Login timeout in seconds", parseInt)
   .option("--proxy <url>", "HTTP/HTTPS proxy URL (e.g. http://host:port)")
   .action(async (url: string, options: Record<string, unknown>) => {
-    const { launch } = await import("cloakbrowser");
+    const { launchBrowser, toContextProxy } = await import("./browser.js");
     const sessionsDir = getSessionDir();
     ensureSessionDir(sessionsDir);
 
@@ -174,13 +174,12 @@ program
       options.proxy as string | undefined,
       process.env.VAULT_FETCH_PROXY,
     );
-    const browser = await launch({
-      headless: false,
-      ...(proxyUrl !== null && { proxy: proxyUrl }),
-    });
+    const browser = await launchBrowser({ headless: false });
 
     try {
-      const context = await browser.newContext();
+      const context = await browser.newContext(
+        proxyUrl !== null ? { proxy: toContextProxy(proxyUrl) } : {},
+      );
       const page = await context.newPage();
 
       await page.goto(url, { waitUntil: "networkidle", timeout: timeoutSec * 1000 });
