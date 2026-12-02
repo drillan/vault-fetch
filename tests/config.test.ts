@@ -97,6 +97,12 @@ describe("resolveConfig", () => {
     expect(() => resolveConfig({}, configPath)).toThrow("Invalid waitUntil value");
   });
 
+  it("throws when the config file's top level is an array", () => {
+    const configPath = join(tmpDir, "config.yaml");
+    writeFileSync(configPath, "- dest: /vault\n");
+    expect(() => resolveConfig({ dest: "/from/cli" }, configPath)).toThrow("Invalid config file");
+  });
+
   describe("resource blocking options", () => {
     it("defaults blockImages to true", () => {
       const config = resolveConfig({ dest: "/vault" }, undefined);

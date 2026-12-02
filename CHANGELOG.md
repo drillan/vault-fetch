@@ -12,6 +12,8 @@
 ### Fixed
 
 - With an authenticated proxy, PDF downloads via `context.request` bypassed the proxy and the proxy credentials appeared in the Chrome process command line (CloakBrowser 0.6.5 passes such proxies as a `--proxy-server` flag)
+- Inline PDF handling re-downloaded on any exception, hiding the original error; it now re-downloads only when the response body is not PDF data and re-throws everything else
+- A config file whose top-level YAML is an array was silently accepted as an empty config; it now raises an error
 
 ## [0.5.1] - 2026-06-01
 
