@@ -1,4 +1,4 @@
-import { launch } from "cloakbrowser";
+import { launchBrowser, toContextProxy } from "./browser.js";
 import type { BrowserContext } from "playwright-core";
 import type { FetchResult, ResolvedConfig } from "./types.js";
 import { getSessionPath, sessionExists } from "./session.js";
@@ -23,13 +23,18 @@ export function buildBlockedResourceTypes(options: BlockingOptions): Set<string>
 
 const PDF_MAGIC_BYTES = "%PDF";
 
+/** The response body is not PDF bytes (empty, or e.g. Chromium's PDF viewer HTML). */
+export class InvalidPdfDataError extends Error {
+  override name = "InvalidPdfDataError";
+}
+
 export function validatePdfBuffer(pdfBuffer: Buffer, sourceUrl: string): void {
   if (pdfBuffer.length === 0) {
-    throw new Error(`Empty PDF response received from ${sourceUrl}`);
+    throw new InvalidPdfDataError(`Empty PDF response received from ${sourceUrl}`);
   }
   const header = pdfBuffer.subarray(0, PDF_MAGIC_BYTES.length).toString("ascii");
   if (!header.startsWith(PDF_MAGIC_BYTES)) {
-    throw new Error(
+    throw new InvalidPdfDataError(
       `Response Content-Type is application/pdf but body is not valid PDF data from ${sourceUrl}`,
     );
   }
@@ -56,13 +61,13 @@ export async function fetchPage(
   config: ResolvedConfig,
   sessionsDir: string,
 ): Promise<FetchResult> {
-  const browser = await launch({
-    headless: !config.headed,
-    ...(config.proxy !== null && { proxy: config.proxy }),
-  });
+  const browser = await launchBrowser({ headless: !config.headed });
 
   try {
     const contextOptions: Parameters<typeof browser.newContext>[0] = {};
+    if (config.proxy !== null) {
+      contextOptions.proxy = toContextProxy(config.proxy);
+    }
 
     // Load session if available and not disabled
     if (!config.noSession && sessionExists(url, sessionsDir)) {
@@ -127,14 +132,15 @@ export async function fetchPage(
       const body = await response.body();
       try {
         validatePdfBuffer(body, finalUrl);
-        await context.close();
-        return { kind: "pdf", pdfBuffer: body, url, finalUrl };
-      } catch {
+      } catch (error) {
+        if (!(error instanceof InvalidPdfDataError)) throw error;
         // response.body() returned PDF viewer HTML; re-download via API
         const result = await downloadPdf(context, finalUrl, timeoutMs);
         await context.close();
         return { kind: "pdf", pdfBuffer: result.pdfBuffer, url, finalUrl: result.finalUrl };
       }
+      await context.close();
+      return { kind: "pdf", pdfBuffer: body, url, finalUrl };
     }
 
     const fullHtml = await page.content();

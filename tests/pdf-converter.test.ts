@@ -17,14 +17,14 @@ function mockPdf2mdWithMetadata(
   markdown: string,
   metadata: { info: Record<string, string>; metadata?: { get: (name: string) => string | null } | null },
 ): void {
-  mockedPdf2md.mockImplementation(async (_buf, callbacks) => {
+  mockedPdf2md.mockImplementation((_buf, callbacks) => {
     callbacks?.metadataParsed?.(metadata as never);
-    return markdown;
+    return Promise.resolve(markdown);
   });
 }
 
 function mockPdf2mdSimple(markdown: string): void {
-  mockedPdf2md.mockImplementation(async () => markdown);
+  mockedPdf2md.mockResolvedValue(markdown);
 }
 
 describe("parsePdfDate", () => {
@@ -57,7 +57,7 @@ describe("convertPdfToMarkdown", () => {
     const result = await convertPdfToMarkdown(dummyBuffer, "https://example.com/doc.pdf");
 
     expect(mockedPdf2md).toHaveBeenCalledWith(dummyBuffer, expect.objectContaining({
-      metadataParsed: expect.any(Function),
+      metadataParsed: expect.any(Function) as unknown,
     }));
     expect(result.markdown).toBe("# Sample\n\nHello world");
     expect(result.metadata.title).toBe("Sample");

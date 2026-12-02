@@ -52,7 +52,7 @@ export async function convertPdfToMarkdown(
 
   const markdown = await pdf2md(pdfBuffer, {
     metadataParsed: (metadata) => {
-      pdfMeta = metadata as PdfRawMetadata;
+      pdfMeta = metadata;
     },
   });
 

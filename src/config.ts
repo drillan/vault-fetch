@@ -119,7 +119,7 @@ function validateWaitUntil(value: string): WaitUntilOption {
 function loadConfigFile(configPath: string): FileConfig {
   const content = readFileSync(configPath, "utf-8");
   const parsed = yaml.load(content);
-  if (parsed === null || typeof parsed !== "object") {
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error(`Invalid config file: ${configPath}`);
   }
   const config = parsed as Record<string, unknown>;
@@ -142,7 +142,7 @@ function loadConfigFile(configPath: string): FileConfig {
     }
   }
 
-  return config as FileConfig;
+  return config;
 }
 
 export function resolveProxy(

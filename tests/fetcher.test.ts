@@ -1,5 +1,19 @@
 import { describe, it, expect } from "vitest";
-import { buildBlockedResourceTypes, isPdfContentType, validatePdfBuffer } from "../src/fetcher.js";
+import {
+  InvalidPdfDataError,
+  buildBlockedResourceTypes,
+  isPdfContentType,
+  validatePdfBuffer,
+} from "../src/fetcher.js";
+
+function captureError(fn: () => void): unknown {
+  try {
+    fn();
+  } catch (error) {
+    return error;
+  }
+  throw new Error("expected function to throw");
+}
 
 describe("buildBlockedResourceTypes", () => {
   it("includes all resource types when all blocking enabled", () => {
@@ -79,26 +93,37 @@ describe("isPdfContentType", () => {
 describe("validatePdfBuffer", () => {
   it("accepts valid PDF buffer", () => {
     const validPdf = Buffer.from("%PDF-1.4 fake content");
-    expect(() => validatePdfBuffer(validPdf, "https://example.com/doc.pdf")).not.toThrow();
+    expect(() => { validatePdfBuffer(validPdf, "https://example.com/doc.pdf"); }).not.toThrow();
   });
 
   it("throws for empty buffer", () => {
     const empty = Buffer.alloc(0);
-    expect(() => validatePdfBuffer(empty, "https://example.com/doc.pdf")).toThrow(
+    expect(() => { validatePdfBuffer(empty, "https://example.com/doc.pdf"); }).toThrow(
       "Empty PDF response received from https://example.com/doc.pdf",
     );
   });
 
   it("throws for non-PDF data", () => {
     const html = Buffer.from("<html><body>Not a PDF</body></html>");
-    expect(() => validatePdfBuffer(html, "https://example.com/doc.pdf")).toThrow(
+    expect(() => { validatePdfBuffer(html, "https://example.com/doc.pdf"); }).toThrow(
       "body is not valid PDF data",
     );
   });
 
+  it("throws InvalidPdfDataError for an empty buffer", () => {
+    const error = captureError(() => { validatePdfBuffer(Buffer.alloc(0), "https://example.com/doc.pdf"); });
+    expect(error).toBeInstanceOf(InvalidPdfDataError);
+  });
+
+  it("throws InvalidPdfDataError for non-PDF data", () => {
+    const html = Buffer.from("<html><body>Not a PDF</body></html>");
+    const error = captureError(() => { validatePdfBuffer(html, "https://example.com/doc.pdf"); });
+    expect(error).toBeInstanceOf(InvalidPdfDataError);
+  });
+
   it("throws for PDF viewer HTML (Chromium inline PDF case)", () => {
     const viewerHtml = Buffer.from('<!DOCTYPE html><html><body><embed type="application/pdf"');
-    expect(() => validatePdfBuffer(viewerHtml, "https://example.com/doc.pdf")).toThrow(
+    expect(() => { validatePdfBuffer(viewerHtml, "https://example.com/doc.pdf"); }).toThrow(
       "body is not valid PDF data",
     );
   });
