@@ -43,6 +43,8 @@ npm install -g vault-fetch
 
 CloakBrowser のステルス Chromium バイナリは初回実行時に自動ダウンロードされる（約 200MB、`~/.cloakbrowser/` にキャッシュ）。`npx playwright install` は不要。
 
+ライセンスキーは不要（CloakBrowser をキー不要の最後のバージョン 0.6.5 に固定している）。起動時の `Update available: 0.6.5 -> 0.7.x` という表示は無視してよく、`npm install cloakbrowser@latest` は実行しない（0.7.0 以降はライセンスキーがないと起動しない）。
+
 ## Usage
 
 ### Mode 1: コンテンツ取得（会話内で使用）

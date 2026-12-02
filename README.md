@@ -23,6 +23,8 @@ npm install -g vault-fetch
 # CloakBrowser's stealth Chromium binary is downloaded automatically on first run (~200MB, cached at ~/.cloakbrowser/)
 ```
 
+No license key or sign-up is needed. vault-fetch pins CloakBrowser to 0.6.5, the last release that runs the free binary (Chromium v146) without a key; 0.7.0 and later require a license key on every launch. At startup CloakBrowser may print `Update available: 0.6.5 -> 0.7.x`; this is expected and can be ignored.
+
 ## Usage
 
 You can run it without installation using `npx`:

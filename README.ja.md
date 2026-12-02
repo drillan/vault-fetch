@@ -23,6 +23,8 @@ npm install -g vault-fetch
 # CloakBrowser のステルス Chromium バイナリは初回実行時に自動ダウンロードされます（約200MB、~/.cloakbrowser/ にキャッシュ）
 ```
 
+ライセンスキーやユーザー登録は不要です。vault-fetch は CloakBrowser を 0.6.5 に固定しています。0.6.5 は無料のバイナリ（Chromium v146）をキーなしで使える最後のバージョンで、0.7.0 以降は起動のたびにライセンスキーが必要です。起動時に CloakBrowser が `Update available: 0.6.5 -> 0.7.x` と表示することがありますが、想定どおりなので無視してかまいません。
+
 ## 使い方
 
 `npx` でインストールなしでも実行できます:

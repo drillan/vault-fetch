@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- Upgrade CloakBrowser from 0.3.18 to 0.6.5 (stealth Chromium binary v145 → v146). Pinned to 0.6.5 because it is the last release that runs without a license key; CloakBrowser 0.7.0+ requires a key on every launch
+
 ## [0.5.1] - 2026-06-01
 
 ### Fixed
