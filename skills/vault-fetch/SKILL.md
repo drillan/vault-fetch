@@ -17,7 +17,7 @@ compatibility:
   - moli (optional)
   - camoufox (optional)
 metadata:
-  version: 0.5.1
+  version: 0.7.0
   author: driller
 ---
 
