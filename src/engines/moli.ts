@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
+import { Agent, get as httpGet } from "node:http";
 import process from "node:process";
+import { text } from "node:stream/consumers";
 import { chromium } from "playwright-core";
 import { EngineError, errorText } from "../errors.js";
 import { cleanUpOnInterrupt } from "../interrupt.js";
@@ -145,13 +147,51 @@ async function duringStartup<T>(
   }
 }
 
+function get(url: string, signal: AbortSignal): Promise<string> {
+  return new Promise((resolve, reject) => {
+    // The global agent would follow a proxy from the environment under NODE_USE_ENV_PROXY.
+    const agent = new Agent();
+    const request = httpGet(url, { agent, signal }, (response) => {
+      text(response).then((body) => {
+        if (response.statusCode === 200) resolve(body);
+        else reject(new Error(`HTTP ${String(response.statusCode)} received from ${url}`));
+      }, reject);
+    });
+    request.on("error", reject);
+  });
+}
+
+function debuggerUrl(body: string, port: number): string {
+  let answer: unknown;
+  try {
+    answer = JSON.parse(body);
+  } catch (error) {
+    throw new Error("the answer to /json/version is not JSON", { cause: error });
+  }
+  const url = (answer as { webSocketDebuggerUrl?: unknown } | null)?.webSocketDebuggerUrl;
+  if (typeof url === "string" && URL.canParse(url)) {
+    const { protocol, hostname, port: ownPort } = new URL(url);
+    if (protocol === "ws:" && hostname === "127.0.0.1" && ownPort === String(port)) return url;
+  }
+  throw new Error(`moli on port ${String(port)} named an unexpected address: ${String(url)}`);
+}
+
+// The address is not left to connectOverCDP: it would ask through the proxy that
+// HTTP_PROXY or ALL_PROXY names, which cannot reach this machine's loopback.
 async function connect(proc: MoliProcess, port: number, deadline: number): Promise<LaunchedBrowser["browser"]> {
-  const connecting = chromium
-    .connectOverCDP(`http://127.0.0.1:${String(port)}`, { timeout: Math.max(1, deadline - Date.now()) })
+  const giveUp = new AbortController();
+  const connecting = get(`http://127.0.0.1:${String(port)}/json/version`, giveUp.signal)
+    .then((body) =>
+      chromium.connectOverCDP(debuggerUrl(body, port), { timeout: Math.max(1, deadline - Date.now()) }),
+    )
     .catch((error: unknown) => {
       throw withOutput(proc, `Could not connect to moli over CDP: ${errorText(error)}`);
     });
-  return duringStartup(proc, connecting, deadline, "did not accept a CDP connection");
+  try {
+    return await duringStartup(proc, connecting, deadline, "did not accept a CDP connection");
+  } finally {
+    giveUp.abort();
+  }
 }
 
 async function withLimit<T>(work: Promise<T>, limitMs: number, what: string): Promise<T> {

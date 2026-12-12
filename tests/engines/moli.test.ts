@@ -74,6 +74,7 @@ describe("moli engine", () => {
   afterEach(() => {
     process.env.PATH = savedPath;
     delete process.env.FAKE_MOLI_MODE;
+    delete process.env.FAKE_MOLI_VERSION;
     delete process.env.FAKE_MOLI_PIDFILE;
     delete process.env.FAKE_MOLI_PORTFILE;
     if (existsSync(pidFile)) {
@@ -150,10 +151,53 @@ describe("moli engine", () => {
     expect(isAlive(pid)).toBe(true);
     const port = readFileSync(portFile, "utf-8");
     expect(port).not.toBe("9222");
-    expect(connectOverCDP.mock.calls[0]?.[0]).toBe(`http://127.0.0.1:${port}`);
+    expect(connectOverCDP.mock.calls[0]?.[0]).toBe(`ws://127.0.0.1:${port}/devtools/browser/fake`);
     await launched.close();
     expect(browserClose).toHaveBeenCalledOnce();
     expect(isAlive(pid)).toBe(false);
+  }, 60_000);
+
+  it("asks moli itself for its address when the environment names a proxy", async () => {
+    installFakeMoli();
+    const dead = "http://127.0.0.1:1";
+    for (const name of ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]) vi.stubEnv(name, dead);
+    vi.stubEnv("NODE_USE_ENV_PROXY", "1");
+    connectOverCDP.mockResolvedValue({ close: vi.fn().mockResolvedValue(undefined) });
+    try {
+      const launched = await moli.launch(OPTIONS);
+      expect(connectOverCDP.mock.calls[0]?.[0]).toMatch(/^ws:\/\/127\.0\.0\.1:/);
+      await launched.close();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }, 60_000);
+
+  it.each([
+    ["an error status", "500 {}", "HTTP 500"],
+    ["something that is not JSON", "200 <html>", "not JSON"],
+    ["no address", "200 {}", "undefined"],
+    ["another host", '200 {"webSocketDebuggerUrl":"ws://192.0.2.1:PORT/x"}', "192.0.2.1"],
+    ["another port", '200 {"webSocketDebuggerUrl":"ws://127.0.0.1:1/x"}', "ws://127.0.0.1:1/x"],
+    ["another protocol", '200 {"webSocketDebuggerUrl":"http://127.0.0.1:PORT/x"}', "http://127.0.0.1"],
+  ])("refuses to connect when moli answers with %s", async (_label, answer, text) => {
+    installFakeMoli();
+    process.env.FAKE_MOLI_VERSION = answer;
+    const error = await moli.launch(OPTIONS).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(EngineError);
+    expect((error as Error).message).toContain(text);
+    expect(connectOverCDP).not.toHaveBeenCalled();
+    expect(isAlive(fakePid())).toBe(false);
+  }, 60_000);
+
+  it("gives up within the limit when moli does not answer the request for its address", async () => {
+    installFakeMoli();
+    process.env.FAKE_MOLI_VERSION = "silent";
+    const started = Date.now();
+    const error = await launchMoli(OPTIONS, 1_000).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(EngineError);
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(connectOverCDP).not.toHaveBeenCalled();
+    expect(isAlive(fakePid())).toBe(false);
   }, 60_000);
 
   it("stops moli even when browser.close() fails, and reports that failure", async () => {

@@ -388,5 +388,13 @@ describe.each(enginesUnderTest())("%s", (engine) => {
       expect(Date.now() - killed).toBeLessThan(5_000);
       expect(error.name).not.toBe("TimeoutError");
     }, LIMIT);
+
+    it("is reached directly when the environment names a proxy", async () => {
+      const dead = "http://127.0.0.1:1";
+      const { stderr } = await startCli(`${pages.base}/article`, {
+        HTTP_PROXY: dead, http_proxy: dead, ALL_PROXY: dead, all_proxy: dead, NODE_USE_ENV_PROXY: "1",
+      }).closed;
+      expect(stderr).not.toContain("moli");
+    }, LIMIT);
   });
 });

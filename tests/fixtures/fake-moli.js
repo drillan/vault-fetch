@@ -5,6 +5,8 @@
 //   ok           same as no-cdp (tests replace connectOverCDP)
 //   panic        print the line, then write "panic-in-connect" to stderr and exit 1
 //   ignore-term  like no-cdp, and ignore SIGTERM
+// FAKE_MOLI_VERSION replaces the answer to /json/version: "<status> <body>" with PORT for
+// the real port, or "silent" for no answer.
 // FAKE_MOLI_PIDFILE and FAKE_MOLI_PORTFILE receive the pid and the real port.
 import { createServer } from "node:http";
 import { writeFileSync } from "node:fs";
@@ -35,6 +37,13 @@ if (mode === "silent") {
   const server = createServer((req, res) => {
     // Playwright asks for the path with a trailing slash.
     if (req.url === "/json/version" || req.url === "/json/version/") {
+      const version = process.env.FAKE_MOLI_VERSION;
+      if (version === "silent") return;
+      if (version !== undefined) {
+        res.statusCode = Number(version.slice(0, 3));
+        res.end(version.slice(4).replace("PORT", String(server.address().port)));
+        return;
+      }
       res.setHeader("content-type", "application/json");
       res.end(
         JSON.stringify({
