@@ -1,17 +1,23 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { ChallengeKind } from "./challenge.js";
+import { getConfigDir } from "./paths.js";
 import { ENGINE_NAMES } from "./engines/types.js";
 import type { EngineName } from "./engines/types.js";
-import { ChallengeError, HttpStatusError, NoContentError, OptionError, SelectorError, EngineError } from "./errors.js";
-import type { WaitUntilOption } from "./types.js";
+import {
+  ChallengeError,
+  EngineError,
+  HttpStatusError,
+  NoContentError,
+  OptionError,
+  SelectorError,
+  errorText,
+} from "./errors.js";
+import { CHALLENGE_KINDS, WAIT_UNTIL_OPTIONS } from "./types.js";
+import type { ChallengeKind, WaitUntilOption } from "./types.js";
 
 const RESULTS = ["ok", "http_error", "challenge", "timeout", "no_content", "fetch_error"] as const;
 export type HistoryResult = (typeof RESULTS)[number];
 
-const CHALLENGE_KINDS: readonly ChallengeKind[] = ["cloudflare", "akamai", "js-verify"];
-const WAIT_UNTIL: readonly WaitUntilOption[] = ["load", "domcontentloaded", "networkidle"];
 
 export interface HistoryEntry {
   at: string;
@@ -35,7 +41,7 @@ export interface HistorySummary {
 }
 
 export function getHistoryPath(): string {
-  return join(homedir(), ".config", "vault-fetch", "history.jsonl");
+  return join(getConfigDir(), "history.jsonl");
 }
 
 /**
@@ -74,7 +80,7 @@ function parseEntry(value: unknown): HistoryEntry {
   if (typeof record.at !== "string" || Number.isNaN(Date.parse(record.at))) throw new Error("invalid at");
   if (typeof record.host !== "string") throw new Error("invalid host");
   if (!isOneOf(ENGINE_NAMES, record.engine)) throw new Error("invalid engine");
-  if (!isOneOf(WAIT_UNTIL, record.waitUntil)) throw new Error("invalid waitUntil");
+  if (!isOneOf(WAIT_UNTIL_OPTIONS, record.waitUntil)) throw new Error("invalid waitUntil");
   if (!isOneOf(RESULTS, record.result)) throw new Error("invalid result");
   if (record.status !== undefined && typeof record.status !== "number") throw new Error("invalid status");
   if (record.chars !== undefined && typeof record.chars !== "number") throw new Error("invalid chars");
@@ -85,15 +91,21 @@ function parseEntry(value: unknown): HistoryEntry {
 }
 
 export function readHistory(path: string): HistoryEntry[] {
-  if (!existsSync(path)) return [];
-  const lines = readFileSync(path, "utf-8").split("\n");
+  let content: string;
+  try {
+    content = readFileSync(path, "utf-8");
+  } catch (error) {
+    // Only a missing file means "no history"; existsSync would hide unreadable ones too.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+  const lines = content.split("\n");
   if (lines.at(-1) === "") lines.pop();
   return lines.map((line, index) => {
     try {
       return parseEntry(JSON.parse(line));
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      throw new Error(`Cannot read history at line ${index + 1}: ${reason}`, { cause: error });
+      throw new Error(`Cannot read history at line ${index + 1}: ${errorText(error)}`, { cause: error });
     }
   });
 }

@@ -84,6 +84,7 @@ const handle: RequestListener = (req, res) => {
     case "/refresh0":
       sendHtml(res, '<html><head><meta http-equiv="refresh" content="0;url=/article"></head><body>first</body></html>');
       return;
+    case "/big": sendHtml(res, plainHtml("big", "", FIVE_MB)); return;
     case "/big-move": sendHtml(res, plainHtml("first", moveTo("/article", 100), FIVE_MB)); return;
     case "/check403-marker-gone-article":
       sendHtml(res, checkHtml({ to: "/article", afterMs: 2_000, script: dropMarkerAfter(600) }), 403);

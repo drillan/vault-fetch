@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import yaml from "js-yaml";
-import { RESERVED_FRONTMATTER_KEYS } from "./types.js";
+import { RESERVED_FRONTMATTER_KEYS, WAIT_UNTIL_OPTIONS } from "./types.js";
 import { ENGINE_NAMES } from "./engines/types.js";
 import type { EngineName } from "./engines/types.js";
 import type { ResolvedConfig, WaitUntilOption } from "./types.js";
@@ -110,7 +110,7 @@ function validateProxyUrl(proxy: string): void {
   }
 }
 
-const VALID_WAIT_UNTIL: readonly string[] = ["load", "domcontentloaded", "networkidle"];
+const VALID_WAIT_UNTIL: readonly string[] = WAIT_UNTIL_OPTIONS;
 
 function validateWaitUntil(value: string): WaitUntilOption {
   if (!VALID_WAIT_UNTIL.includes(value)) {

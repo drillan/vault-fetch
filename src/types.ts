@@ -36,7 +36,11 @@ export interface PdfFetchResult {
 
 export type FetchResult = HtmlFetchResult | PdfFetchResult;
 
-export type WaitUntilOption = "load" | "domcontentloaded" | "networkidle";
+export const CHALLENGE_KINDS = ["cloudflare", "akamai", "js-verify"] as const;
+export type ChallengeKind = (typeof CHALLENGE_KINDS)[number];
+
+export const WAIT_UNTIL_OPTIONS = ["load", "domcontentloaded", "networkidle"] as const;
+export type WaitUntilOption = (typeof WAIT_UNTIL_OPTIONS)[number];
 
 export interface ResolvedConfig {
   engine: EngineName;

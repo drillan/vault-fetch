@@ -1,7 +1,6 @@
 import { Command } from "commander";
 import { once } from "node:events";
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   parseFields,
@@ -10,6 +9,7 @@ import {
   resolveEngine,
   resolveProxy,
 } from "./config.js";
+import { getConfigDir } from "./paths.js";
 import { toContextProxy } from "./browser.js";
 import { getEngine, launchEngine } from "./engines/index.js";
 import { fetchPage } from "./fetcher.js";
@@ -36,7 +36,7 @@ import {
 import type { Outcome } from "./history.js";
 import type { Metadata, ResolvedConfig, WaitUntilOption } from "./types.js";
 
-const CONFIG_PATH = join(homedir(), ".config", "vault-fetch", "config.yaml");
+const CONFIG_PATH = join(getConfigDir(), "config.yaml");
 
 // Single source of truth: read the version from package.json (shipped alongside
 // dist via the "files" allowlist) so the CLI never drifts from the published

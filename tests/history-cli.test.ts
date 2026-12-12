@@ -96,20 +96,49 @@ describe("fetch history in the built CLI", () => {
     expect(text).not.toContain("abc");
   }, 60_000);
 
-  const unrecorded: [string, (base: string, destDir: string) => string[]][] = [
-    ["a selector that matches nothing", (base, d) => ["fetch", `${base}/article`, "--dest", d, "--selector", "#nothing", "--dry-run"]],
-    ["a selector with bad syntax", (base, d) => ["fetch", `${base}/article`, "--dest", d, "--selector", "[", "--dry-run"]],
-    ["a URL that cannot be parsed", (_base, d) => ["fetch", "not a url", "--dest", d, "--dry-run"]],
-    ["a missing destination", (base, d) => ["fetch", `${base}/article`, "--dest", join(d, "missing")]],
-    ["moli with --headed", (base, d) => ["fetch", `${base}/article`, "--dest", d, "--engine", "moli", "--headed", "--dry-run"]],
-    ["--raw with a PDF", (base, d) => ["fetch", `${base}/attached.pdf`, "--dest", d, "--raw", "--dry-run"]],
-    ["--selector with a PDF", (base, d) => ["fetch", `${base}/attached.pdf`, "--dest", d, "--selector", "p", "--dry-run"]],
+  const unrecorded: [string, (base: string, destDir: string) => string[], string][] = [
+    ["a selector that matches nothing", (base, d) => ["fetch", `${base}/article`, "--dest", d, "--selector", "#nothing", "--dry-run"], "Selector not found: #nothing"],
+    ["a selector with bad syntax", (base, d) => ["fetch", `${base}/article`, "--dest", d, "--selector", "[", "--dry-run"], "Error:"],
+    ["a URL that cannot be parsed", (_base, d) => ["fetch", "not a url", "--dest", d, "--dry-run"], "Invalid URL: not a url"],
+    ["a missing destination", (base, d) => ["fetch", `${base}/article`, "--dest", join(d, "missing")], "Destination directory does not exist"],
+    ["moli with --headed", (base, d) => ["fetch", `${base}/article`, "--dest", d, "--engine", "moli", "--headed", "--dry-run"], "moli engine cannot show a browser window"],
+    ["--raw with a PDF", (base, d) => ["fetch", `${base}/attached.pdf`, "--dest", d, "--raw", "--dry-run"], "--raw cannot be used with PDF URLs."],
+    ["--selector with a PDF", (base, d) => ["fetch", `${base}/attached.pdf`, "--dest", d, "--selector", "p", "--dry-run"], "--selector cannot be used with PDF URLs."],
   ];
 
-  it.each(unrecorded)("does not record %s", async (_label, makeArgs) => {
+  it.each(unrecorded)("does not record %s", async (_label, makeArgs, text) => {
     const result = await run([...makeArgs(server.base, dest), "--timeout", "20"]);
     expect(result.code).toBe(1);
+    expect(result.stderr).toContain(text);
     expect(records()).toEqual([]);
+  }, 60_000);
+
+  it("fetches a file: URL but does not record it", async () => {
+    const page = join(dest, "page.html");
+    writeFileSync(page, "<html><head><title>t</title></head><body><p>local text</p></body></html>");
+    const result = await run(["fetch", `file://${page}`, "--dest", dest, "--raw", "--dry-run", "--timeout", "20"]);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("local text");
+    expect(records()).toEqual([]);
+  }, 60_000);
+
+  it("delivers a large dry-run output through a slow pipe when the history write fails", async () => {
+    mkdirSync(historyFile(), { recursive: true });
+    const child = spawn("node", [CLI, ...fetchArgs("/big", "--raw", "--dry-run")], {
+      env: { PATH: process.env.PATH ?? "", HOME: home, CLOAKBROWSER_CACHE_DIR: join(homedir(), ".cloakbrowser") },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let length = 0;
+    let stderr = "";
+    child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
+    child.stdout.pause();
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    child.stdout.on("data", (chunk: Buffer) => { length += chunk.length; });
+    child.stdout.resume();
+    const code = await new Promise<number | null>((resolve) => { child.on("close", resolve); });
+    expect(code).toBe(1);
+    expect(stderr).toContain("history.jsonl");
+    expect(length).toBeGreaterThan(2_000_000);
   }, 60_000);
 
   it("records ok and exits 1 when saving fails", async () => {
@@ -125,7 +154,7 @@ describe("fetch history in the built CLI", () => {
     const result = await run(fetchArgs("/article", "--raw"));
     expect(result.code).toBe(1);
     expect(result.stderr).toContain("Saved:");
-    expect(result.stderr).toContain("Error:");
+    expect(result.stderr).toMatch(/Error: .*history\.jsonl/);
     expect(readdirSync(dest).filter((name) => name.endsWith(".md"))).toHaveLength(1);
   }, 60_000);
 
@@ -136,6 +165,7 @@ describe("fetch history in the built CLI", () => {
     const errors = result.stderr.split("\n").filter((line) => line.startsWith("Error:"));
     expect(errors).toHaveLength(2);
     expect(errors[0]).toContain("HTTP 404");
+    expect(errors[1]).toContain("history.jsonl");
   }, 60_000);
 
   it("prints the table of history to stdout without changing the file", async () => {

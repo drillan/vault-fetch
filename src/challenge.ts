@@ -1,6 +1,9 @@
 import { JSDOM, VirtualConsole } from "jsdom";
 
-export type ChallengeKind = "cloudflare" | "akamai" | "js-verify";
+// Defined in types.ts so history.ts can use the list without loading jsdom.
+import type { ChallengeKind } from "./types.js";
+
+export type { ChallengeKind };
 
 const JS_MIME =
   /^(?:application|text)\/(?:javascript|ecmascript|x-javascript|x-ecmascript|jscript|livescript)$/i;

@@ -1,9 +1,8 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { homedir } from "node:os";
+import { getConfigDir } from "./paths.js";
 
-const CONFIG_DIR = join(homedir(), ".config", "vault-fetch");
-const SESSIONS_DIR = join(CONFIG_DIR, "sessions");
+const SESSIONS_DIR = join(getConfigDir(), "sessions");
 
 export function getSessionDir(): string {
   return SESSIONS_DIR;

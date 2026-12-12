@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "esbuild";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ChallengeError, EngineError, HttpStatusError, NoContentError, SelectorError } from "../src/errors.js";
+import { ChallengeError, EngineError, HttpStatusError, NoContentError, OptionError, SelectorError } from "../src/errors.js";
 import {
   appendHistory,
   classifyFailure,
@@ -95,6 +95,7 @@ describe("classifyFailure", () => {
   it("does not record engine or selector errors", () => {
     expect(classifyFailure(new EngineError("no browser"))).toBeNull();
     expect(classifyFailure(new SelectorError("no match"))).toBeNull();
+    expect(classifyFailure(new OptionError("--raw cannot be used with PDF URLs."))).toBeNull();
   });
 });
 
@@ -154,6 +155,12 @@ describe("readHistory", () => {
     expect(readHistory(join(dir, "absent.jsonl"))).toEqual([]);
   });
 
+  it("throws when the file cannot be read instead of reporting no history", () => {
+    const blocker = join(dir, "plain-file");
+    writeFileSync(blocker, "");
+    expect(() => readHistory(join(blocker, "history.jsonl"))).toThrow(/ENOTDIR/);
+  });
+
   it("names the line of a broken record", () => {
     const path = join(dir, "broken.jsonl");
     writeFileSync(path, `${JSON.stringify(entry())}\n{not json\n`);
@@ -211,13 +218,16 @@ describe("summarizeHistory", () => {
 
 describe("formatHistory", () => {
   it("matches the layout of the design example", () => {
-    const text = formatHistory(
-      summarizeHistory([
-        entry({ host: "www.spglobal.com", engine: "cloakbrowser", result: "http_error", status: 403, chars: undefined }),
-        entry({ host: "www.spglobal.com", engine: "moli", chars: 8412 }),
-      ]),
+    const text = spawnNodeSync(
+      `import { formatHistory, summarizeHistory } from ${JSON.stringify(bundle)};
+const base = { at: "2026-12-12T01:00:00.000Z", host: "www.spglobal.com", waitUntil: "networkidle" };
+console.log(formatHistory(summarizeHistory([
+  { ...base, engine: "cloakbrowser", result: "http_error", status: 403 },
+  { ...base, engine: "moli", result: "ok", chars: 8412 },
+])));`,
+      { TZ: "Asia/Tokyo" },
     );
-    expect(text).toBe(
+    expect(text.trimEnd()).toBe(
       [
         "HOST              ENGINE        OK  FAIL  LAST        LAST RESULT",
         "www.spglobal.com  cloakbrowser   0     1  2026-12-12  http_error 403 (networkidle)",
