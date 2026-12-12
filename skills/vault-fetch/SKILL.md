@@ -1,7 +1,7 @@
 ---
 name: vault-fetch
 description: >
-  Webページを CloakBrowser（ステルス Chromium）で取得し、Readability.js で記事本文を抽出して Markdown に変換するスキル。
+  Webページをブラウザエンジン（デフォルトは CloakBrowser、Moli と Camoufox も選択可）で取得し、Readability.js で記事本文を抽出して Markdown に変換するスキル。
   以下の場面で使用すること:
   (1) WebFetch が 403 エラーや Cloudflare チャレンジを返す場合
   (2) JavaScript レンダリングが必要なサイトのコンテンツを取得したい場合
@@ -21,7 +21,7 @@ metadata:
 
 # vault-fetch
 
-Web ページを CloakBrowser（ステルス Chromium）で取得し、Readability.js で記事本文を抽出して Obsidian Clipper 互換の Markdown に変換するスキル。PDF URL にも対応。
+Web ページをブラウザエンジン（デフォルトは CloakBrowser のステルス Chromium）で取得し、Readability.js で記事本文を抽出して Obsidian Clipper 互換の Markdown に変換するスキル。PDF URL にも対応。
 
 ## When to Use
 
@@ -44,6 +44,11 @@ npm install -g vault-fetch
 CloakBrowser のステルス Chromium バイナリは初回実行時に自動ダウンロードされる（約 200MB、`~/.cloakbrowser/` にキャッシュ）。`npx playwright install` は不要。
 
 ライセンスキーは不要（CloakBrowser をキー不要の最後のバージョン 0.6.5 に固定し、起動時に `CLOAKBROWSER_AUTO_UPDATE=false` を設定してバイナリの自動更新も止めている）。`npm install cloakbrowser@latest` は実行しない（0.7.0 以降はライセンスキーがないと起動しない）。Node.js は `^20.19.0 || >=22.12.0` が必要。
+
+Moli と Camoufox は任意。未導入のまま指定するとエラーになる。導入はユーザーに確認してから行う。
+
+- **Moli**: [Moli の README](https://github.com/lexmount/moli) に従って導入し、`moli` を `PATH` の通った場所に置く
+- **Camoufox**: `npm install -g camoufox@0.5.9` のあと `camoufox fetch` を実行する。Node.js 22.15 以降と約 2.4 GB の空き容量が必要。`CAMOUFOX_EXECUTABLE_PATH` は使えない
 
 ## Usage
 
@@ -81,6 +86,8 @@ vault-fetch login <URL>
 
 ブラウザが開くので手動でログイン後、ターミナルで Enter を押す。以降の `fetch` でそのドメインのセッションが自動的に使用される。
 
+Moli は画面を表示できない。設定で `moli` を選んでいる場合は `vault-fetch login <URL> --engine cloakbrowser` のように別のエンジンを指定する。セッションはエンジン間で共有されるが、別のエンジンで保存したログインをサイトが受け付けるかは未確認。
+
 ### Mode 4: PDF URL の取得
 
 PDF URL を指定すると自動的に PDF モードで処理される（Content-Type で判定）:
@@ -101,16 +108,43 @@ PDF モードでは:
 vault-fetch fetch https://example.com/paper.pdf --title "Volatility-managed commodity futures portfolios"
 ```
 
+## エンジンの選び方
+
+エンジンは `--engine` > 環境変数 `VAULT_FETCH_ENGINE` > 設定ファイルの `engine` > `cloakbrowser` の順で決まる。失敗しても自動では切り替わらない。
+
+| エンジン | `login`・`--headed` | 使う場面 |
+|---|---|---|
+| `cloakbrowser` | 可 | 通常はこれを使う |
+| `moli` | 不可 | デフォルトのエンジンが 403 か検証画面のエラーになったとき |
+| `camoufox` | 可 | 導入済みで、上の 2 つで取得できないとき |
+
+1. 取得に失敗したサイトや、ボット対策のあるサイトでは、先に `vault-fetch history <host>` で過去の結果を確認する。`<host>` は URL ではなくホスト名で、完全一致（`example.com` に `www.example.com` は含まれない）
+2. `ok` の記録があるエンジンがあれば、それを使う。記録がなければデフォルトのまま取得する
+3. `HTTP 403` か `Bot check (...) did not clear` のエラーになったら、`--engine moli` を 1 回試す
+
+   ```bash
+   vault-fetch fetch <URL> --engine moli --dry-run --dest /tmp
+   ```
+
+4. 各エンジンで試すのは 1 回までとする。どれも失敗したら繰り返さず、結果をユーザーに報告する
+
+実サイトで差を確認できたのは spglobal.com だけ（2026 年 12 月に 1、2 回ずつ試し、CloakBrowser と Camoufox は 403、Moli は成功）。ほかのサイトでも Moli が通るとは限らない。
+
+### 取得履歴
+
+`fetch` の結果は `--dry-run` でも `~/.config/vault-fetch/history.jsonl` に記録される。ホスト名は残り、URL のパスとクエリ、エラーの文面、プロキシは残らない。アクセスしたサイトの一覧になるため、ユーザーが消したいときはファイルを削除するよう案内する。プロキシに接続できない場合も、そのサイトの `fetch_error` になる。
+
 ## Options
 
 | Option | Description |
 |--------|-------------|
 | `--dry-run` | ファイル保存せず標準出力に出力 |
 | `--dest <path>` | 保存先ディレクトリ |
+| `--engine <name>` | ブラウザエンジン: `cloakbrowser` / `moli` / `camoufox`（デフォルト: `cloakbrowser`、`fetch`/`login` 両方で有効） |
 | `--title <text>` | タイトル/ファイル名を手動指定（HTML/PDF 両方で有効） |
 | `--selector <css>` | CSS セレクタで要素を抽出 |
-| `--headed` | headed モードで実行 |
-| `--timeout <sec>` | タイムアウト秒数（デフォルト: 30） |
+| `--headed` | headed モードで実行（`moli` では不可） |
+| `--timeout <sec>` | タイムアウト秒数。検証画面の待ち時間を含む（デフォルト: 30、`0` は無期限） |
 | `--tag <name>` | タグ追加（複数指定可） |
 | `--field <key=value>` | カスタム frontmatter フィールドを追加（複数指定可、固定スキーマの後ろに追記） |
 | `--proxy <url>` | HTTP/HTTPS プロキシ URL（例: `http://host:port`、`fetch`/`login` 両方で有効） |
@@ -143,7 +177,11 @@ Article content in Markdown...
 
 | Error | Cause | Action |
 |-------|-------|--------|
-| `HTTP 4xx/5xx` | サーバーエラー | URL を確認、`--headed` で再試行 |
+| `HTTP 403` | ボット対策による拒否など | 「エンジンの選び方」に従い `--engine moli` を 1 回試す |
+| その他の `HTTP 4xx/5xx` | サーバーエラー | URL を確認、`--headed` で再試行 |
+| `Bot check (...) did not clear within the timeout` | ボット検証画面を通過できなかった。検出できるのは Cloudflare・Akamai・stooq.com の検証で、ほかは見逃すことがある（Cloudflare の判定は実際のページでは未確認） | `--engine moli` を 1 回試す。検証画面は保存されない |
+| `The moli engine cannot show a browser window` | `moli` で `login` か `--headed` を実行した | `--engine cloakbrowser` を指定 |
+| `The moli command was not found on PATH`、`The camoufox package is not installed`、`Camoufox's browser is not ready` | エンジンが未導入 | Setup の手順で導入するか、別のエンジンを使う |
 | `Selector not found` | CSS セレクタが見つからない | セレクタを確認 |
 | `Timeout` | ページ読み込みが遅い | `--timeout` を増やす |
 | `dest is required` | 保存先未設定 | `--dest` を指定するか config.yaml を設定 |
@@ -154,6 +192,7 @@ Article content in Markdown...
 
 ## Tips
 
+- 取得した本文が検証画面の文章になっていないか確認する（検出できない検証画面がある）
 - `--dry-run` は常に `--dest /tmp` と組み合わせる（`dest` は必須引数のため）
 - `--selector "article"` や `--selector ".post-content"` でメインコンテンツだけを抽出できる
 - `--raw` は非記事ページ（一覧、SPA、テーブル等）で Readability が失敗する場合に有効

@@ -1,7 +1,7 @@
 {
   "name": "vault-fetch",
   "version": "0.6.0",
-  "description": "Fetch JS-rendered web pages with CloakBrowser (stealth Chromium) and save as Markdown to Obsidian Vault",
+  "description": "Fetch JS-rendered web pages with a selectable browser engine (CloakBrowser, Moli or Camoufox) and save as Markdown to Obsidian Vault",
   "type": "module",
   "license": "MIT",
   "author": "driller",
