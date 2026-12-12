@@ -125,7 +125,7 @@ vault-fetch login https://note.com
 # → Browser opens → Log in manually → Press Enter in terminal
 ```
 
-Subsequent `fetch` commands will automatically use the saved session for that domain. Session files contain login cookies, so only you can read them (mode 0600).
+Subsequent `fetch` commands will automatically use the saved session for that domain. Session files contain login cookies, so `login` saves them readable only by you on Linux and macOS.
 
 `login` also accepts `--engine`. Moli cannot show a window, so if `moli` is your configured engine, pass another one, e.g. `--engine cloakbrowser`. Engines share one session file per domain, but whether a site accepts a login saved by a different engine is unverified.
 

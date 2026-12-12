@@ -4,7 +4,7 @@
 
 ### Security
 
-- `login` now saves sessions, which contain login cookies, so that only the owner can read them (file mode 0600, directory 0700). Earlier versions used the default permissions, usually readable by other users of the machine. Existing sessions are restricted the next time `login` runs
+- `login` now saves sessions, which contain login cookies, so that only the owner can read them on Linux and macOS (file mode 0600, directory 0700). Earlier versions used the default permissions, usually readable by other users of the machine. Existing sessions are protected the next time `login` runs, or at once with `chmod 700 ~/.config/vault-fetch/sessions`
 
 ## [0.7.0] - 2026-12-12
 

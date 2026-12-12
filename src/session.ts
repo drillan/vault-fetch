@@ -5,7 +5,6 @@ import {
   fchmodSync,
   mkdirSync,
   openSync,
-  readdirSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -39,16 +38,16 @@ export function sessionExists(url: string, sessionsDir: string): boolean {
 
 export function ensureSessionDir(sessionsDir: string): void {
   mkdirSync(sessionsDir, { recursive: true, mode: OWNER_ONLY_DIR });
-  // The mode above is ignored for a directory that already exists, and earlier
-  // versions left both it and the sessions in it readable by other users.
+  // The mode above is ignored for a directory that already exists. Sessions of
+  // other sites are not changed one by one: the closed directory already protects
+  // them, and one that cannot be changed would stop an unrelated login.
   chmodSync(sessionsDir, OWNER_ONLY_DIR);
-  for (const name of readdirSync(sessionsDir)) {
-    if (name.endsWith(".json")) chmodSync(join(sessionsDir, name), OWNER_ONLY_FILE);
-  }
 }
 
 /** Returns the path of the saved file. */
 export function saveSession(url: string, sessionsDir: string, state: SessionState): string {
+  // Again, because the directory may have been deleted during the manual login.
+  ensureSessionDir(sessionsDir);
   const sessionPath = getSessionPath(url, sessionsDir);
   // Not storageState({ path }): it creates the file readable by other users.
   const fd = openSync(sessionPath, "w", OWNER_ONLY_FILE);

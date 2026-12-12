@@ -13,6 +13,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -89,18 +90,32 @@ describe("session permissions", () => {
     expect(JSON.parse(readFileSync(path, "utf-8"))).toEqual(STATE);
   });
 
-  it("restricts a directory and sessions saved by earlier versions", () => {
+  it("restricts a directory created by earlier versions", () => {
     mkdirSync(dir, { recursive: true });
-    const older = join(dir, "note.com.json");
-    writeFileSync(older, "{}");
-    chmodSync(older, 0o644);
     chmodSync(dir, 0o755);
 
     ensureSessionDir(dir);
 
     expect(mode(dir)).toBe(0o700);
-    expect(mode(older)).toBe(0o600);
-    expect(readFileSync(older, "utf-8")).toBe("{}");
+  });
+
+  it("is not stopped by another site's session that cannot be changed", () => {
+    mkdirSync(dir, { recursive: true });
+    symlinkSync(join(root, "missing"), join(dir, "note.com.json"));
+
+    const path = saveSession("https://example.com", dir, STATE);
+
+    expect(mode(path)).toBe(0o600);
+  });
+
+  it("saves even if the directory was deleted during the login", () => {
+    ensureSessionDir(dir);
+    rmSync(dir, { recursive: true });
+
+    const path = saveSession("https://example.com", dir, STATE);
+
+    expect(mode(dir)).toBe(0o700);
+    expect(JSON.parse(readFileSync(path, "utf-8"))).toEqual(STATE);
   });
 
   it("replaces an older, longer session completely", () => {
