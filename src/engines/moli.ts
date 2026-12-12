@@ -3,6 +3,7 @@ import type { ChildProcess } from "node:child_process";
 import process from "node:process";
 import { chromium } from "playwright-core";
 import { EngineError, errorText } from "../errors.js";
+import { cleanUpOnInterrupt } from "../interrupt.js";
 import type { BrowserEngine, LaunchOptions, LaunchedBrowser } from "./types.js";
 
 const STARTUP_TIMEOUT_MS = 10_000;
@@ -23,17 +24,13 @@ export function moliArgs(loadResources: boolean): string[] {
 }
 
 interface MoliProcess {
-  /** Resolves with the port moli reports; never settles if moli never reports one. */
   listening: Promise<number>;
-  /** Resolves with a description of the exit. */
   exited: Promise<string>;
-  /** Rejects when moli cannot be spawned. */
   spawnFailed: Promise<never>;
-  /** Settles once no child is alive any more, whether it exited or never started. */
   gone: Promise<void>;
-  output(): string;
-  stop(): Promise<void>;
-  kill(): void;
+  output: () => string;
+  stop: () => Promise<void>;
+  kill: () => void;
 }
 
 function spawnMoli(args: string[]): MoliProcess {
@@ -106,34 +103,16 @@ function spawnMoli(args: string[]): MoliProcess {
     gone,
     output: () => tail.replace(ANSI_CODES, "").trim(),
     stop,
-    kill: () => child.kill("SIGKILL"),
+    kill: () => {
+      child.kill("SIGKILL");
+    },
   };
 }
 
-// Node's default action for SIGINT/SIGTERM would end vault-fetch and orphan
-// moli, so the handlers stay until the child is gone and the first signal is
-// re-raised only then. A second signal means the user is impatient: SIGKILL.
-function guardSignals(proc: MoliProcess): void {
-  let first: NodeJS.Signals | undefined;
-  const handlers = new Map<NodeJS.Signals, () => void>();
-  for (const signal of ["SIGINT", "SIGTERM"] as const) {
-    const handler = (): void => {
-      if (first !== undefined) {
-        proc.kill();
-        return;
-      }
-      first = signal;
-      proc.stop().catch((error: unknown) => {
-        console.error(`Error: failed to stop moli: ${errorText(error)}`);
-      });
-    };
-    handlers.set(signal, handler);
-    process.on(signal, handler);
-  }
-  void proc.gone.then(() => {
-    for (const [signal, handler] of handlers) process.removeListener(signal, handler);
-    if (first !== undefined) process.kill(process.pid, first);
-  });
+// process.exit() would orphan moli. Only Playwright's own browsers are killed by Playwright.
+function killOnExit(proc: MoliProcess): void {
+  process.on("exit", proc.kill);
+  void proc.gone.then(() => process.off("exit", proc.kill));
 }
 
 function withOutput(proc: MoliProcess, message: string): EngineError {
@@ -141,7 +120,6 @@ function withOutput(proc: MoliProcess, message: string): EngineError {
   return new EngineError(output === "" ? message : `${message}\n${output}`);
 }
 
-/** Waits for `step`, failing if moli exits, cannot be spawned or the deadline passes. */
 async function duringStartup<T>(
   proc: MoliProcess,
   step: Promise<T>,
@@ -197,7 +175,8 @@ export async function launchMoli(
 ): Promise<LaunchedBrowser> {
   const deadline = Date.now() + startupTimeoutMs;
   const proc = spawnMoli(moliArgs(options.loadResources));
-  guardSignals(proc);
+  killOnExit(proc);
+  const forget = cleanUpOnInterrupt(proc.stop);
   let browser: LaunchedBrowser["browser"];
   try {
     const port = await duringStartup(proc, proc.listening, deadline, "did not report its port");
@@ -213,6 +192,9 @@ export async function launchMoli(
       );
     }
     throw startupError;
+  } finally {
+    // From here on the caller closes the browser, which stops moli too.
+    forget();
   }
   return {
     browser,

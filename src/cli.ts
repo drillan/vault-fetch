@@ -34,6 +34,7 @@ import {
   summarizeHistory,
 } from "./history.js";
 import type { Outcome } from "./history.js";
+import { interruptible, uninterrupted } from "./interrupt.js";
 import type { Metadata, ResolvedConfig, WaitUntilOption } from "./types.js";
 
 const CONFIG_PATH = join(getConfigDir(), "config.yaml");
@@ -52,7 +53,7 @@ interface Converted {
 }
 
 async function fetchAndConvert(url: string, config: ResolvedConfig): Promise<Converted> {
-  const fetchResult = await fetchPage(url, config, getSessionDir());
+  const fetchResult = await interruptible(() => fetchPage(url, config, getSessionDir()));
   let markdown: string;
   let metadata: Metadata;
 
@@ -104,10 +105,11 @@ function recordableHost(url: string): string | null {
   return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.hostname : null;
 }
 
-async function exitWithErrors(errors: unknown[]): Promise<void> {
-  for (const error of errors) {
-    console.error(`Error: ${errorText(error)}`);
-  }
+function printErrors(errors: unknown[]): void {
+  for (const error of errors) console.error(`Error: ${errorText(error)}`);
+}
+
+async function exitWithFailure(): Promise<void> {
   // process.exit alone can cut off a large dry-run output still queued on a pipe.
   await new Promise<void>((resolve) => process.stdout.write("", () => { resolve(); }));
   process.exit(1);
@@ -192,7 +194,8 @@ program
         throw new Error(`Destination directory does not exist: ${config.dest}`);
       }
     } catch (error) {
-      await exitWithErrors([error]);
+      printErrors([error]);
+      await exitWithFailure();
       return;
     }
 
@@ -207,31 +210,35 @@ program
       outcome = classifyFailure(error);
     }
 
-    // Saving is not part of the site's result, so a failed save still records ok.
-    if (converted !== undefined) {
-      try {
-        outputMarkdown(converted, config);
-      } catch (error) {
-        errors.push(error);
+    // One unit, because a signal between saving and recording would lose the record.
+    await uninterrupted(() => {
+      // Saving is not part of the site's result, so a failed save still records ok.
+      if (converted !== undefined) {
+        try {
+          outputMarkdown(converted, config);
+        } catch (error) {
+          errors.push(error);
+        }
       }
-    }
 
-    const host = recordableHost(url);
-    if (outcome !== null && host !== null) {
-      try {
-        appendHistory(getHistoryPath(), {
-          at,
-          host,
-          engine: config.engine,
-          waitUntil: config.waitUntil,
-          ...outcome,
-        });
-      } catch (error) {
-        errors.push(error);
+      const host = recordableHost(url);
+      if (outcome !== null && host !== null) {
+        try {
+          appendHistory(getHistoryPath(), {
+            at,
+            host,
+            engine: config.engine,
+            waitUntil: config.waitUntil,
+            ...outcome,
+          });
+        } catch (error) {
+          errors.push(error);
+        }
       }
-    }
+      printErrors(errors);
+    });
 
-    if (errors.length > 0) await exitWithErrors(errors);
+    if (errors.length > 0) await exitWithFailure();
   });
 
 program
@@ -248,7 +255,8 @@ program
       }
       process.stdout.write(`${formatHistory(summaries)}\n`);
     } catch (error) {
-      await exitWithErrors([error]);
+      printErrors([error]);
+      await exitWithFailure();
     }
   });
 
@@ -297,8 +305,7 @@ program
       await context.storageState({ path: sessionPath });
       console.error(`Session saved: ${sessionPath}`);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error(`Error: ${message}`);
+      printErrors([error]);
       process.exit(1);
     } finally {
       await launched?.close();

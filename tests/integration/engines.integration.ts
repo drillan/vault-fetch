@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -145,7 +145,7 @@ describe.each(enginesUnderTest())("%s", (engine) => {
     return fetchPage(url, config, dir);
   }
 
-  function startCli(url: string) {
+  function startCli(url: string, env: Record<string, string> = {}) {
     const child = spawn("node", [CLI, "fetch", url, "--engine", engine, "--dry-run", "--dest", dir], {
       env: {
         PATH: process.env.PATH ?? "",
@@ -153,6 +153,7 @@ describe.each(enginesUnderTest())("%s", (engine) => {
         CLOAKBROWSER_CACHE_DIR: join(homedir(), ".cloakbrowser"),
         // With HOME moved, Camoufox would look for its browser below the temporary one.
         XDG_CACHE_HOME: process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"),
+        ...env,
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -331,6 +332,25 @@ describe.each(enginesUnderTest())("%s", (engine) => {
       expect(stdout).toContain("long enough to be taken");
     }, LIMIT);
 
+    it.each(["SIGINT", "SIGTERM", "SIGHUP"] as const)("ends by %s during a fetch, with no record and no process left", async (signal) => {
+      const tmp = join(dir, "tmp");
+      mkdirSync(tmp);
+      const { child, closed } = startCli(`${pages.base}/silent`, { TMPDIR: tmp });
+      try {
+        await eventually(() => requests.includes("/silent"), 30_000, "the page was requested");
+        if (child.pid === undefined) throw new Error("the CLI did not start");
+        const own = await descendantsOf(child.pid);
+        expect(own.length).toBeGreaterThan(0);
+        child.kill(signal);
+        expect(await closed).toMatchObject({ code: null, signal, stdout: "" });
+        await eventually(async () => (await stillRunning(own)).length === 0, 2_000, `${engine} is gone`);
+        expect(existsSync(join(dir, ".config", "vault-fetch", "history.jsonl"))).toBe(false);
+        expect(readdirSync(tmp).filter((name) => name.startsWith("playwright"))).toEqual([]);
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      }
+    }, LIMIT);
+
     it.each([
       ["a page was fetched", "/late", "networkidle", 30],
       ["the time limit was reached", "/silent", "load", 2],
@@ -356,7 +376,7 @@ describe.each(enginesUnderTest())("%s", (engine) => {
 
   if (engine !== "moli") return;
 
-  describe("when moli dies or is interrupted", () => {
+  describe("moli's own process", () => {
     it("fails at once when moli is killed during a fetch", async () => {
       const fetching = rejection(get(`${pages.base}/silent`, { timeout: 30 }));
       await eventually(() => requests.includes("/silent"), 20_000, "the page was requested");
@@ -367,22 +387,6 @@ describe.each(enginesUnderTest())("%s", (engine) => {
       const error = await fetching;
       expect(Date.now() - killed).toBeLessThan(5_000);
       expect(error.name).not.toBe("TimeoutError");
-    }, LIMIT);
-
-    it.each(["SIGINT", "SIGTERM"] as const)("dies by %s during a fetch and takes moli along", async (signal) => {
-      const { child, closed } = startCli(`${pages.base}/silent`);
-      try {
-        await eventually(() => requests.includes("/silent"), 20_000, "the page was requested");
-        if (child.pid === undefined) throw new Error("the CLI did not start");
-        const own = (await childrenOf(child.pid)).filter(({ command }) => command === "moli");
-        expect(own).toHaveLength(1);
-        child.kill(signal);
-        const result = await closed;
-        expect(result.signal).toBe(signal);
-        expect(await stillRunning(own)).toEqual([]);
-      } finally {
-        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-      }
     }, LIMIT);
   });
 });

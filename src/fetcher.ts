@@ -3,6 +3,7 @@ import { toContextProxy } from "./browser.js";
 import { getEngine, launchEngine } from "./engines/index.js";
 import type { BrowserEngine } from "./engines/types.js";
 import { EngineError, HttpStatusError, SelectorError, errorText } from "./errors.js";
+import { cleanUpOnInterrupt } from "./interrupt.js";
 import { isNavigatingError, isPdfContentType, openPage } from "./navigation.js";
 import type { OpenedPage } from "./navigation.js";
 import type { FetchResult, PdfFetchResult, ResolvedConfig } from "./types.js";
@@ -189,16 +190,24 @@ export async function fetchPage(
     loadResources,
   });
 
-  let result: FetchResult;
+  // A second close() of a closing browser can return before its profile is deleted.
+  let closing: Promise<void> | undefined;
+  const close = (): Promise<void> => (closing ??= launched.close());
+  const forget = cleanUpOnInterrupt(close);
   try {
-    result = await fetchWith(launched.browser, engine, url, config, sessionsDir);
-  } catch (error) {
-    // A `finally` would let a failing close() replace the error that says what went wrong.
-    await launched.close().catch((closeError: unknown) => {
-      console.error(`Error: failed to close the browser: ${errorText(closeError)}`);
-    });
-    throw error;
+    let result: FetchResult;
+    try {
+      result = await fetchWith(launched.browser, engine, url, config, sessionsDir);
+    } catch (error) {
+      // A `finally` would let a failing close() replace the error that says what went wrong.
+      await close().catch((closeError: unknown) => {
+        console.error(`Error: failed to close the browser: ${errorText(closeError)}`);
+      });
+      throw error;
+    }
+    await close().catch(asEngineError);
+    return result;
+  } finally {
+    forget();
   }
-  await launched.close().catch(asEngineError);
-  return result;
 }

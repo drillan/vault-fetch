@@ -91,11 +91,11 @@ describe("moli engine", () => {
 
   it("reports a missing moli command with the project URL", async () => {
     process.env.PATH = dir;
-    const before = [process.listenerCount("SIGINT"), process.listenerCount("SIGTERM")];
+    const before = process.listenerCount("exit");
     const error = await moli.launch(OPTIONS).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(EngineError);
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect([process.listenerCount("SIGINT"), process.listenerCount("SIGTERM")]).toEqual(before);
+    expect(process.listenerCount("exit")).toBe(before);
     expect((error as Error).message).toContain("moli");
     expect((error as Error).message).toContain("https://github.com/lexmount/moli");
   }, 60_000);
@@ -191,16 +191,15 @@ describe("moli engine", () => {
     expect(isAlive(pid)).toBe(false);
   }, 60_000);
 
-  it("removes its signal handlers once moli is stopped", async () => {
+  it("removes its exit listener once moli is stopped", async () => {
     installFakeMoli();
     process.env.FAKE_MOLI_MODE = "ok";
     connectOverCDP.mockResolvedValue({ close: vi.fn().mockResolvedValue(undefined) });
-    const before: [number, number] = [process.listenerCount("SIGINT"), process.listenerCount("SIGTERM")];
+    const before = process.listenerCount("exit");
     const launched = await moli.launch(OPTIONS);
-    expect(process.listenerCount("SIGINT")).toBe(before[0] + 1);
-    expect(process.listenerCount("SIGTERM")).toBe(before[1] + 1);
+    expect(process.listenerCount("exit")).toBe(before + 1);
     await launched.close();
-    expect([process.listenerCount("SIGINT"), process.listenerCount("SIGTERM")]).toEqual(before);
+    expect(process.listenerCount("exit")).toBe(before);
   }, 60_000);
 
   it("stops moli and dies by SIGTERM when the CLI is terminated during startup", async () => {
@@ -231,7 +230,7 @@ describe("moli engine", () => {
     }
   }, 60_000);
 
-  it("keeps its handlers while moli ignores SIGTERM, and a second signal kills moli at once", async () => {
+  it("waits while moli ignores SIGTERM, and a second signal kills moli at once", async () => {
     installFakeMoli();
     const child = spawn("node", [CLI, "fetch", "http://127.0.0.1:1/", "--engine", "moli", "--dry-run", "--dest", dir], {
       env: {
@@ -255,9 +254,12 @@ describe("moli engine", () => {
       await new Promise((resolve) => setTimeout(resolve, 300));
       expect(child.exitCode === null && child.signalCode === null).toBe(true);
       expect(isAlive(pid)).toBe(true);
+      const second = Date.now();
       child.kill("SIGTERM");
       expect(await exited).toBe("SIGTERM");
-      expect(isAlive(pid)).toBe(false);
+      await waitFor(() => !isAlive(pid), 1_000);
+      // Without the second signal moli would get 5 s to stop.
+      expect(Date.now() - second).toBeLessThan(2_000);
     } finally {
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     }
