@@ -54,6 +54,12 @@ export function readSession(url: string, sessionsDir: string): SessionState | nu
     return JSON.parse(readFileSync(sessionPath, "utf-8")) as SessionState;
   } catch (error) {
     if (isMissing(error, sessionPath)) return null;
+    // Without the original error, which quotes the text around the mistake: login cookies.
+    if (error instanceof SyntaxError) {
+      throw new SessionError(
+        `Cannot read the saved session ${sessionPath}: not valid JSON. Run login again to replace it`,
+      );
+    }
     // Not treated as "no session": the page would be saved as a visitor sees it.
     throw new SessionError(`Cannot read the saved session ${sessionPath}: ${errorText(error)}`, {
       cause: error,

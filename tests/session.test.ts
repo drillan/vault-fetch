@@ -42,6 +42,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { inspect } from "node:util";
 import { tmpdir } from "node:os";
 
 describe("getSessionPath", () => {
@@ -96,9 +97,20 @@ describe("readSession", () => {
     expect(readSession(`https://${host}/`, dir)).toBeNull();
   });
 
-  it("fails when the file is broken", () => {
-    writeFileSync(join(dir, "example.com.json"), "");
-    expect(() => readSession("https://example.com", dir)).toThrow(SessionError);
+  it.each([
+    ["empty", ""],
+    ["missing a quote before a cookie value", '{"cookies":[{"name":"sid","value":SECRETTOKEN"}]}'],
+  ])("fails without showing the content when the file is %s", (_label, content) => {
+    writeFileSync(join(dir, "example.com.json"), content);
+    let thrown: unknown;
+    try {
+      readSession("https://example.com", dir);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(SessionError);
+    expect((thrown as Error).message).toMatch(/example\.com\.json: not valid JSON/);
+    expect(inspect(thrown)).not.toContain("SECRET");
   });
 });
 
