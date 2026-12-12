@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
-const { chmod } = vi.hoisted(() => ({ chmod: { ignored: false } }));
+const { chmod, created } = vi.hoisted(() => ({
+  chmod: { ignored: false },
+  created: { openToOthers: false },
+}));
 
 vi.mock("node:fs", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs")>();
@@ -8,6 +11,11 @@ vi.mock("node:fs", async (importOriginal) => {
     ...fs,
     chmodSync: (...args: Parameters<typeof fs.chmodSync>) => {
       if (!chmod.ignored) fs.chmodSync(...args);
+    },
+    openSync: (path: string, flags: string, mode: number) => {
+      const fd = fs.openSync(path, flags, mode);
+      if (created.openToOthers) fs.fchmodSync(fd, 0o755);
+      return fd;
     },
   };
 });
@@ -76,6 +84,16 @@ describe("readSession", () => {
     chmodSync(dir, 0o000);
     expect(() => readSession("https://example.com", dir)).toThrow(SessionError);
     expect(() => readSession("https://example.com", dir)).toThrow(/example\.com\.json.*EACCES/);
+  });
+
+  it("fails when the session is a link without a target", () => {
+    symlinkSync(join(dir, "unmounted", "example.json"), join(dir, "example.com.json"));
+    expect(() => readSession("https://example.com", dir)).toThrow(/Cannot read the saved session.*ENOENT/);
+  });
+
+  it("returns null for a host name too long to have a session file", () => {
+    const host = `${"a.".repeat(125)}ab`;
+    expect(readSession(`https://${host}/`, dir)).toBeNull();
   });
 
   it("fails when the file is broken", () => {
@@ -199,6 +217,24 @@ describe("session permissions", () => {
     expect(lstatSync(link).isSymbolicLink()).toBe(true);
     expect(JSON.parse(readFileSync(target, "utf-8"))).toEqual(STATE);
     expect(mode(target)).toBe(0o600);
+  });
+
+  it("does not write cookies where the file cannot be restricted", () => {
+    ensureSessionDir(dir);
+    created.openToOthers = true;
+    try {
+      expect(() => saveSession("https://example.com", dir, STATE)).toThrow(/Cannot restrict .*login cookies/);
+    } finally {
+      created.openToOthers = false;
+    }
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it("saves a session for a long host name", () => {
+    const host = `${"a.".repeat(107)}a`;
+    const path = saveSession(`https://${host}/`, dir, STATE);
+    expect(path).toBe(join(dir, `${host}.json`));
+    expect(JSON.parse(readFileSync(path, "utf-8"))).toEqual(STATE);
   });
 
   it("refuses a link without a target before the login starts", () => {
