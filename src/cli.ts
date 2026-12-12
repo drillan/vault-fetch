@@ -23,7 +23,18 @@ import {
 } from "./session.js";
 import { ENGINE_NAMES } from "./engines/types.js";
 import type { LaunchedBrowser } from "./engines/types.js";
-import type { Metadata, WaitUntilOption } from "./types.js";
+import { OptionError, errorText } from "./errors.js";
+import {
+  appendHistory,
+  classifyFailure,
+  formatHistory,
+  getHistoryPath,
+  parseHostArgument,
+  readHistory,
+  summarizeHistory,
+} from "./history.js";
+import type { Outcome } from "./history.js";
+import type { Metadata, ResolvedConfig, WaitUntilOption } from "./types.js";
 
 const CONFIG_PATH = join(homedir(), ".config", "vault-fetch", "config.yaml");
 
@@ -34,6 +45,73 @@ const CONFIG_PATH = join(homedir(), ".config", "vault-fetch", "config.yaml");
 const { version } = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf-8"),
 ) as { version: string };
+
+interface Converted {
+  markdown: string;
+  metadata: Metadata;
+}
+
+async function fetchAndConvert(url: string, config: ResolvedConfig): Promise<Converted> {
+  const fetchResult = await fetchPage(url, config, getSessionDir());
+  let markdown: string;
+  let metadata: Metadata;
+
+  if (fetchResult.kind === "pdf") {
+    if (config.selector) {
+      throw new OptionError("--selector cannot be used with PDF URLs.");
+    }
+    if (config.raw) {
+      throw new OptionError("--raw cannot be used with PDF URLs.");
+    }
+    const { convertPdfToMarkdown } = await import("./pdf-converter.js");
+    const pdfResult = await convertPdfToMarkdown(fetchResult.pdfBuffer, fetchResult.finalUrl);
+    markdown = pdfResult.markdown;
+    metadata = pdfResult.metadata;
+  } else if (config.selector) {
+    // --selector mode: skip Readability, extract metadata from full page
+    metadata = extractMetadata(fetchResult.fullHtml, fetchResult.finalUrl);
+    markdown = convertToMarkdown(fetchResult.html);
+  } else if (config.raw) {
+    // --raw mode: skip Readability, convert full page HTML directly
+    metadata = extractMetadata(fetchResult.fullHtml, fetchResult.finalUrl);
+    markdown = convertToMarkdown(fetchResult.fullHtml);
+  } else {
+    const result = extract(fetchResult.html, fetchResult.finalUrl);
+    metadata = result.metadata;
+    markdown = convertToMarkdown(result.content);
+  }
+
+  if (config.title !== null) {
+    metadata = { ...metadata, title: config.title };
+  }
+  return { markdown, metadata };
+}
+
+function outputMarkdown({ markdown, metadata }: Converted, config: ResolvedConfig): void {
+  if (config.dryRun) {
+    const frontmatter = buildFrontmatter(metadata, config.tags, config.fields);
+    process.stdout.write(`${frontmatter}\n\n${markdown}\n`);
+  } else {
+    const filePath = writeMarkdownFile(config.dest, metadata, markdown, config.tags, config.fields);
+    console.error(`Saved: ${filePath}`);
+  }
+}
+
+/** Only http(s) fetches are recorded; the host is what URL gives, redirects not followed. */
+function recordableHost(url: string): string | null {
+  if (!URL.canParse(url)) return null;
+  const parsed = new URL(url);
+  return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.hostname : null;
+}
+
+async function exitWithErrors(errors: unknown[]): Promise<void> {
+  for (const error of errors) {
+    console.error(`Error: ${errorText(error)}`);
+  }
+  // process.exit alone can cut off a large dry-run output still queued on a pipe.
+  await new Promise<void>((resolve) => process.stdout.write("", () => { resolve(); }));
+  process.exit(1);
+}
 
 const program = new Command();
 
@@ -79,9 +157,11 @@ program
   )
   .option("--proxy <url>", "HTTP/HTTPS proxy URL (e.g. http://host:port)")
   .action(async (url: string, options: Record<string, unknown>) => {
+    const errors: unknown[] = [];
+    let config: ResolvedConfig;
     try {
       const configPath = existsSync(CONFIG_PATH) ? CONFIG_PATH : undefined;
-      const config = resolveConfig(
+      config = resolveConfig(
         {
           dest: options.dest as string | undefined,
           engine: options.engine as string | undefined,
@@ -111,62 +191,64 @@ program
       if (!config.dryRun && !existsSync(config.dest)) {
         throw new Error(`Destination directory does not exist: ${config.dest}`);
       }
-
-      const sessionsDir = getSessionDir();
-      const fetchResult = await fetchPage(url, config, sessionsDir);
-
-      let markdown: string;
-      let metadata: Metadata;
-
-      if (fetchResult.kind === "pdf") {
-        if (config.selector) {
-          throw new Error("--selector cannot be used with PDF URLs.");
-        }
-        if (config.raw) {
-          throw new Error("--raw cannot be used with PDF URLs.");
-        }
-        const { convertPdfToMarkdown } = await import("./pdf-converter.js");
-        const pdfResult = await convertPdfToMarkdown(
-          fetchResult.pdfBuffer,
-          fetchResult.finalUrl,
-        );
-        markdown = pdfResult.markdown;
-        metadata = pdfResult.metadata;
-      } else if (config.selector) {
-        // --selector mode: skip Readability, extract metadata from full page
-        metadata = extractMetadata(fetchResult.fullHtml, fetchResult.finalUrl);
-        markdown = convertToMarkdown(fetchResult.html);
-      } else if (config.raw) {
-        // --raw mode: skip Readability, convert full page HTML directly
-        metadata = extractMetadata(fetchResult.fullHtml, fetchResult.finalUrl);
-        markdown = convertToMarkdown(fetchResult.fullHtml);
-      } else {
-        const result = extract(fetchResult.html, fetchResult.finalUrl);
-        metadata = result.metadata;
-        markdown = convertToMarkdown(result.content);
-      }
-
-      if (config.title !== null) {
-        metadata = { ...metadata, title: config.title };
-      }
-
-      if (config.dryRun) {
-        const frontmatter = buildFrontmatter(metadata, config.tags, config.fields);
-        process.stdout.write(`${frontmatter}\n\n${markdown}\n`);
-      } else {
-        const filePath = writeMarkdownFile(
-          config.dest,
-          metadata,
-          markdown,
-          config.tags,
-          config.fields,
-        );
-        console.error(`Saved: ${filePath}`);
-      }
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error(`Error: ${message}`);
-      process.exit(1);
+      await exitWithErrors([error]);
+      return;
+    }
+
+    const at = new Date().toISOString();
+    let converted: Converted | undefined;
+    let outcome: Outcome | null;
+    try {
+      converted = await fetchAndConvert(url, config);
+      outcome = { result: "ok", chars: converted.markdown.length };
+    } catch (error) {
+      errors.push(error);
+      outcome = classifyFailure(error);
+    }
+
+    // Saving is not part of the site's result, so a failed save still records ok.
+    if (converted !== undefined) {
+      try {
+        outputMarkdown(converted, config);
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+
+    const host = recordableHost(url);
+    if (outcome !== null && host !== null) {
+      try {
+        appendHistory(getHistoryPath(), {
+          at,
+          host,
+          engine: config.engine,
+          waitUntil: config.waitUntil,
+          ...outcome,
+        });
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+
+    if (errors.length > 0) await exitWithErrors(errors);
+  });
+
+program
+  .command("history")
+  .description("Show fetch results per domain and engine")
+  .argument("[domain]", "Hostname to show (exact match)")
+  .action(async (domain: string | undefined) => {
+    try {
+      const host = domain === undefined ? undefined : parseHostArgument(domain);
+      const summaries = summarizeHistory(readHistory(getHistoryPath()), host);
+      if (summaries.length === 0) {
+        console.error(host === undefined ? "No history recorded yet." : `No history for ${host}.`);
+        return;
+      }
+      process.stdout.write(`${formatHistory(summaries)}\n`);
+    } catch (error) {
+      await exitWithErrors([error]);
     }
   });
 

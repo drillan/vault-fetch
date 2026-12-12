@@ -43,3 +43,8 @@ export class NoContentError extends Error {
 export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+/** An option combination that cannot work, found after the page was fetched. */
+export class OptionError extends Error {
+  override name = "OptionError";
+}

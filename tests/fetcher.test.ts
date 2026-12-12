@@ -264,7 +264,8 @@ describe("fetchPage", () => {
 
     it("throws the close failure when the fetch succeeded", async () => {
       const error = await rejection(fetchPage(`${server.base}/article`, config(), sessionsDir));
-      expect(error.message).toBe("close failed");
+      expect(error).toBeInstanceOf(EngineError);
+      expect(error.message).toBe("Failed to close the browser: close failed");
       expect(printed).toEqual([]);
     }, LIMIT);
   });

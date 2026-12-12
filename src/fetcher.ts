@@ -147,6 +147,11 @@ async function readPage(
   return { kind: "html", html, fullHtml, url, finalUrl };
 }
 
+/** The page was delivered, so a failing close says nothing about the site. */
+function asEngineError(error: unknown): never {
+  throw new EngineError(`Failed to close the browser: ${errorText(error)}`, { cause: error });
+}
+
 async function fetchWith(
   browser: Browser,
   engine: BrowserEngine,
@@ -165,7 +170,7 @@ async function fetchWith(
     opened.kind === "download"
       ? await downloadPdf(context, url, opened.url, timeoutMs)
       : await readPage(context, page, url, opened, engine, config);
-  await context.close();
+  await context.close().catch(asEngineError);
   return result;
 }
 
@@ -194,6 +199,6 @@ export async function fetchPage(
     });
     throw error;
   }
-  await launched.close();
+  await launched.close().catch(asEngineError);
   return result;
 }
