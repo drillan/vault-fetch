@@ -1,6 +1,6 @@
 import type { Browser } from "playwright-core";
 
-export const ENGINE_NAMES = ["cloakbrowser", "moli"] as const;
+export const ENGINE_NAMES = ["cloakbrowser", "moli", "camoufox"] as const;
 export type EngineName = (typeof ENGINE_NAMES)[number];
 
 export interface LaunchOptions {

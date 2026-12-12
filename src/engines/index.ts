@@ -1,10 +1,11 @@
 import { EngineError } from "../errors.js";
+import { camoufox } from "./camoufox.js";
 import { cloakbrowser } from "./cloakbrowser.js";
 import { moli } from "./moli.js";
 import { ENGINE_NAMES } from "./types.js";
 import type { BrowserEngine, EngineName, LaunchOptions, LaunchedBrowser } from "./types.js";
 
-const ENGINES: Record<EngineName, BrowserEngine> = { cloakbrowser, moli };
+const ENGINES: Record<EngineName, BrowserEngine> = { cloakbrowser, moli, camoufox };
 
 export function getEngine(name: EngineName): BrowserEngine {
   if (!(ENGINE_NAMES as readonly string[]).includes(name)) {

@@ -27,6 +27,7 @@
     "build": "tsup",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:engines": "vitest run --config vitest.integration.config.ts",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "prepublishOnly": "npm run lint && npm run typecheck && npm run build && npm test"
@@ -44,12 +45,21 @@
     "playwright-core": "^1.58.2",
     "turndown": "^7.2.2"
   },
+  "peerDependencies": {
+    "camoufox": "0.5.9"
+  },
+  "peerDependenciesMeta": {
+    "camoufox": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/js-yaml": "^4.0.9",
     "@types/jsdom": "^28.0.1",
     "@types/node": "^25.5.0",
     "@types/turndown": "^5.0.6",
+    "camoufox": "0.5.9",
     "eslint": "^10.1.0",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
