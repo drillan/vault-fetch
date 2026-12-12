@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { resolveConfig } from "../src/config.js";
+import { readConfigEngine, resolveConfig, resolveEngine } from "../src/config.js";
 import { writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -17,6 +17,7 @@ describe("resolveConfig", () => {
     delete process.env.VAULT_FETCH_DEST;
     delete process.env.VAULT_FETCH_TIMEOUT;
     delete process.env.VAULT_FETCH_PROXY;
+    delete process.env.VAULT_FETCH_ENGINE;
   });
 
   it("throws when dest is not specified anywhere", () => {
@@ -204,5 +205,111 @@ describe("resolveConfig", () => {
         resolveConfig({ dest: "/vault", proxy: "not-a-url" }, undefined),
       ).toThrow("Invalid proxy URL");
     });
+  });
+});
+
+describe("resolveEngine", () => {
+  it("defaults to cloakbrowser", () => {
+    expect(resolveEngine(undefined, undefined, undefined)).toBe("cloakbrowser");
+  });
+
+  it("prefers the CLI value over a bad env and file value", () => {
+    expect(resolveEngine("cloakbrowser", "firefox", "chrome")).toBe("cloakbrowser");
+  });
+
+  it("prefers the env value over a bad file value", () => {
+    expect(resolveEngine(undefined, "cloakbrowser", "chrome")).toBe("cloakbrowser");
+  });
+
+  it("uses the file value when nothing else is set", () => {
+    expect(resolveEngine(undefined, undefined, "cloakbrowser")).toBe("cloakbrowser");
+  });
+
+  it("rejects an invalid env value", () => {
+    expect(() => resolveEngine(undefined, "firefox", undefined)).toThrow('Invalid engine: "firefox"');
+  });
+
+  it("rejects an invalid file value", () => {
+    expect(() => resolveEngine(undefined, undefined, "firefox")).toThrow('Invalid engine: "firefox"');
+  });
+
+  it("rejects an invalid CLI value and lists the valid names", () => {
+    expect(() => resolveEngine("firefox", undefined, undefined)).toThrow(
+      /Invalid engine: "firefox".*cloakbrowser/,
+    );
+  });
+});
+
+describe("engine in the config file", () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = join(tmpdir(), `vault-fetch-engine-test-${Date.now()}`);
+    mkdirSync(tmpDir, { recursive: true });
+  });
+
+  afterEach(() => {
+    rmSync(tmpDir, { recursive: true, force: true });
+    delete process.env.VAULT_FETCH_ENGINE;
+  });
+
+  function write(content: string): string {
+    const path = join(tmpDir, "config.yaml");
+    writeFileSync(path, content);
+    return path;
+  }
+
+  it("rejects a non-string engine", () => {
+    expect(() => readConfigEngine(write("engine: 1\n"))).toThrow("Invalid engine in config file");
+  });
+
+  it("returns undefined without a path", () => {
+    expect(readConfigEngine(undefined)).toBeUndefined();
+  });
+
+  it("returns the engine string", () => {
+    expect(readConfigEngine(write("engine: cloakbrowser\n"))).toBe("cloakbrowser");
+  });
+
+  it.each([
+    ["no dest", "engine: cloakbrowser\n"],
+    ["unrelated invalid timeout", "timeout: abc\n"],
+    ["empty file", ""],
+  ])("does not fail on %s", (_label, content) => {
+    expect(() => readConfigEngine(write(content))).not.toThrow();
+  });
+
+  it("fails on a YAML syntax error", () => {
+    expect(() => readConfigEngine(write("engine: [unclosed\n"))).toThrow();
+  });
+
+  it("resolveConfig carries the engine from the file", () => {
+    const config = resolveConfig({}, write("dest: /v\nengine: cloakbrowser\n"));
+    expect(config.engine).toBe("cloakbrowser");
+  });
+
+  it("resolveConfig rejects a non-string engine in the file", () => {
+    expect(() => resolveConfig({}, write("dest: /v\nengine: 1\n"))).toThrow(
+      "Invalid engine in config file",
+    );
+  });
+
+  it("resolveConfig rejects an invalid VAULT_FETCH_ENGINE", () => {
+    process.env.VAULT_FETCH_ENGINE = "firefox";
+    expect(() => resolveConfig({ dest: "/v" }, undefined)).toThrow('Invalid engine: "firefox"');
+  });
+});
+
+describe("resolveConfig timeout validation", () => {
+  it("rejects NaN", () => {
+    expect(() => resolveConfig({ dest: "/v", timeout: Number.NaN }, undefined)).toThrow("timeout");
+  });
+
+  it("rejects a negative value", () => {
+    expect(() => resolveConfig({ dest: "/v", timeout: -1 }, undefined)).toThrow("timeout");
+  });
+
+  it("accepts 0", () => {
+    expect(resolveConfig({ dest: "/v", timeout: 0 }, undefined).timeout).toBe(0);
   });
 });

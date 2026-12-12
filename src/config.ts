@@ -3,6 +3,8 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import yaml from "js-yaml";
 import { RESERVED_FRONTMATTER_KEYS } from "./types.js";
+import { ENGINE_NAMES } from "./engines/types.js";
+import type { EngineName } from "./engines/types.js";
 import type { ResolvedConfig, WaitUntilOption } from "./types.js";
 
 export { RESERVED_FRONTMATTER_KEYS };
@@ -36,11 +38,13 @@ export function parseFields(raw: string[]): Record<string, unknown> {
 }
 
 const DEFAULT_TIMEOUT = 30;
+const DEFAULT_ENGINE: EngineName = "cloakbrowser";
 const DEFAULT_WAIT_UNTIL: WaitUntilOption = "networkidle";
 const REQUIRED_TAG = "clippings";
 
 interface FileConfig {
   dest?: string;
+  engine?: string;
   tags?: string[];
   timeout?: number;
   waitUntil?: WaitUntilOption;
@@ -48,6 +52,7 @@ interface FileConfig {
 
 interface CliOptions {
   dest?: string;
+  engine?: string;
   tags?: string[];
   timeout?: number;
   waitUntil?: WaitUntilOption;
@@ -116,6 +121,20 @@ function validateWaitUntil(value: string): WaitUntilOption {
   return value as WaitUntilOption;
 }
 
+function validateEngineName(value: string): EngineName {
+  if (!(ENGINE_NAMES as readonly string[]).includes(value)) {
+    throw new Error(`Invalid engine: "${value}". Must be one of: ${ENGINE_NAMES.join(", ")}`);
+  }
+  return value as EngineName;
+}
+
+function checkFileEngineType(config: Record<string, unknown>): string | undefined {
+  if (config.engine !== undefined && typeof config.engine !== "string") {
+    throw new Error(`Invalid engine in config file: expected string, got ${typeof config.engine}`);
+  }
+  return config.engine;
+}
+
 function loadConfigFile(configPath: string): FileConfig {
   const content = readFileSync(configPath, "utf-8");
   const parsed = yaml.load(content);
@@ -124,6 +143,7 @@ function loadConfigFile(configPath: string): FileConfig {
   }
   const config = parsed as Record<string, unknown>;
 
+  checkFileEngineType(config);
   if (config.timeout !== undefined && typeof config.timeout !== "number") {
     throw new Error(`Invalid timeout in config file: expected number, got ${typeof config.timeout}`);
   }
@@ -154,6 +174,28 @@ export function resolveProxy(
     validateProxyUrl(proxy);
   }
   return proxy;
+}
+
+export function resolveEngine(
+  cli: string | undefined,
+  env: string | undefined,
+  file: string | undefined,
+): EngineName {
+  return validateEngineName(cli ?? env ?? file ?? DEFAULT_ENGINE);
+}
+
+/**
+ * Read only `engine` from the config file. `login` never read the file before,
+ * so unrelated mistakes (missing dest, bad timeout) must not start failing it.
+ */
+export function readConfigEngine(configPath: string | undefined): string | undefined {
+  if (configPath === undefined) return undefined;
+  const parsed = yaml.load(readFileSync(configPath, "utf-8"));
+  if (parsed === null || parsed === undefined) return undefined;
+  if (typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`Invalid config file: ${configPath}`);
+  }
+  return checkFileEngineType(parsed as Record<string, unknown>);
 }
 
 export function resolveConfig(
@@ -192,6 +234,10 @@ export function resolveConfig(
     timeout = fileConfig.timeout ?? DEFAULT_TIMEOUT;
   }
 
+  if (Number.isNaN(timeout) || timeout < 0) {
+    throw new Error(`Invalid timeout: ${timeout}. Must be a number of seconds >= 0`);
+  }
+
   const rawWaitUntil = cliOptions.waitUntil ?? fileConfig.waitUntil ?? DEFAULT_WAIT_UNTIL;
   const waitUntil = validateWaitUntil(rawWaitUntil);
 
@@ -208,6 +254,7 @@ export function resolveConfig(
     tags,
     timeout,
     waitUntil,
+    engine: resolveEngine(cliOptions.engine, process.env.VAULT_FETCH_ENGINE, fileConfig.engine),
     headed: cliOptions.headed ?? false,
     selector: cliOptions.selector ?? null,
     title: cliOptions.title ?? null,

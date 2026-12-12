@@ -3,7 +3,15 @@ import { once } from "node:events";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { resolveConfig, resolveProxy, parseFields } from "./config.js";
+import {
+  parseFields,
+  readConfigEngine,
+  resolveConfig,
+  resolveEngine,
+  resolveProxy,
+} from "./config.js";
+import { toContextProxy } from "./browser.js";
+import { getEngine, launchEngine } from "./engines/index.js";
 import { fetchPage } from "./fetcher.js";
 import { extract, extractMetadata } from "./extractor.js";
 import { convertToMarkdown } from "./converter.js";
@@ -13,6 +21,7 @@ import {
   getSessionPath,
   ensureSessionDir,
 } from "./session.js";
+import type { LaunchedBrowser } from "./engines/types.js";
 import type { Metadata, WaitUntilOption } from "./types.js";
 
 const CONFIG_PATH = join(homedir(), ".config", "vault-fetch", "config.yaml");
@@ -39,6 +48,7 @@ program
   .description("Fetch a page and save as Markdown")
   .argument("<url>", "URL to fetch")
   .option("--dest <path>", "Destination directory")
+  .option("--engine <name>", "Browser engine: cloakbrowser (default)")
   .option("--headed", "Run browser in headed mode")
   .option("--selector <css>", "CSS selector to extract")
   .option("--timeout <seconds>", "Timeout in seconds", parseInt)
@@ -73,6 +83,7 @@ program
       const config = resolveConfig(
         {
           dest: options.dest as string | undefined,
+          engine: options.engine as string | undefined,
           tags: options.tag as string[] | undefined,
           timeout: options.timeout as number | undefined,
           waitUntil: options.waitUntil as WaitUntilOption | undefined,
@@ -162,22 +173,30 @@ program
   .command("login")
   .description("Login to a site and save session")
   .argument("<url>", "URL to login")
+  .option("--engine <name>", "Browser engine: cloakbrowser (default)")
   .option("--timeout <seconds>", "Login timeout in seconds", parseInt)
   .option("--proxy <url>", "HTTP/HTTPS proxy URL (e.g. http://host:port)")
   .action(async (url: string, options: Record<string, unknown>) => {
-    const { launchBrowser, toContextProxy } = await import("./browser.js");
-    const sessionsDir = getSessionDir();
-    ensureSessionDir(sessionsDir);
-
-    const timeoutSec = (options.timeout as number | undefined) ?? 300;
-    const proxyUrl = resolveProxy(
-      options.proxy as string | undefined,
-      process.env.VAULT_FETCH_PROXY,
-    );
-    const browser = await launchBrowser({ headless: false });
-
+    let launched: LaunchedBrowser | undefined;
     try {
-      const context = await browser.newContext(
+      const configPath = existsSync(CONFIG_PATH) ? CONFIG_PATH : undefined;
+      const engine = getEngine(
+        resolveEngine(
+          options.engine as string | undefined,
+          process.env.VAULT_FETCH_ENGINE,
+          readConfigEngine(configPath),
+        ),
+      );
+      const sessionsDir = getSessionDir();
+      ensureSessionDir(sessionsDir);
+
+      const timeoutSec = (options.timeout as number | undefined) ?? 300;
+      const proxyUrl = resolveProxy(
+        options.proxy as string | undefined,
+        process.env.VAULT_FETCH_PROXY,
+      );
+      launched = await launchEngine(engine, { headless: false, loadResources: true });
+      const context = await launched.browser.newContext(
         proxyUrl !== null ? { proxy: toContextProxy(proxyUrl) } : {},
       );
       const page = await context.newPage();
@@ -199,7 +218,7 @@ program
       console.error(`Error: ${message}`);
       process.exit(1);
     } finally {
-      await browser.close();
+      await launched?.close();
     }
   });
 

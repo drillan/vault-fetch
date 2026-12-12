@@ -1,3 +1,5 @@
+import type { EngineName } from "./engines/types.js";
+
 export const RESERVED_FRONTMATTER_KEYS = [
   "title",
   "source",
@@ -37,6 +39,7 @@ export type FetchResult = HtmlFetchResult | PdfFetchResult;
 export type WaitUntilOption = "load" | "domcontentloaded" | "networkidle";
 
 export interface ResolvedConfig {
+  engine: EngineName;
   dest: string;
   tags: string[];
   timeout: number;

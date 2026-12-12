@@ -1,4 +1,5 @@
-import { launchBrowser, toContextProxy } from "./browser.js";
+import { toContextProxy } from "./browser.js";
+import { getEngine, launchEngine } from "./engines/index.js";
 import type { BrowserContext } from "playwright-core";
 import type { FetchResult, ResolvedConfig } from "./types.js";
 import { getSessionPath, sessionExists } from "./session.js";
@@ -61,10 +62,15 @@ export async function fetchPage(
   config: ResolvedConfig,
   sessionsDir: string,
 ): Promise<FetchResult> {
-  const browser = await launchBrowser({ headless: !config.headed });
+  const engine = getEngine(config.engine);
+  const loadResources = !(config.blockImages && config.blockFonts && config.blockMedia);
+  const launched = await launchEngine(engine, {
+    headless: !config.headed,
+    loadResources,
+  });
 
   try {
-    const contextOptions: Parameters<typeof browser.newContext>[0] = {};
+    const contextOptions: Parameters<typeof launched.browser.newContext>[0] = {};
     if (config.proxy !== null) {
       contextOptions.proxy = toContextProxy(config.proxy);
     }
@@ -75,7 +81,7 @@ export async function fetchPage(
       contextOptions.storageState = sessionPath;
     }
 
-    const context: BrowserContext = await browser.newContext(contextOptions);
+    const context: BrowserContext = await launched.browser.newContext(contextOptions);
     const page = await context.newPage();
 
     // Block specified resource types for faster loading
@@ -129,6 +135,11 @@ export async function fetchPage(
     // Try response.body() first; fall back to context.request if the
     // browser returned its PDF viewer HTML instead of the actual bytes.
     if (isPdfContentType(contentType)) {
+      if (!engine.canReadPdfBody) {
+        const result = await downloadPdf(context, finalUrl, timeoutMs);
+        await context.close();
+        return { kind: "pdf", pdfBuffer: result.pdfBuffer, url, finalUrl: result.finalUrl };
+      }
       const body = await response.body();
       try {
         validatePdfBuffer(body, finalUrl);
@@ -160,6 +171,6 @@ export async function fetchPage(
 
     return { kind: "html", html, fullHtml, url, finalUrl };
   } finally {
-    await browser.close();
+    await launched.close();
   }
 }

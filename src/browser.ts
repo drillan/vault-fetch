@@ -1,6 +1,3 @@
-import { launch } from "cloakbrowser";
-import type { Browser } from "playwright-core";
-
 export interface ContextProxy {
   server: string;
   username?: string;
@@ -26,11 +23,4 @@ export function toContextProxy(proxyUrl: string): ContextProxy {
     username: decodeURIComponent(parsed.username),
     password: decodeURIComponent(parsed.password),
   };
-}
-
-export async function launchBrowser(options: { headless: boolean }): Promise<Browser> {
-  // Pin the browser binary to the one bundled with the pinned wrapper version.
-  // Auto-update could pull a newer free binary that requires a license key.
-  process.env.CLOAKBROWSER_AUTO_UPDATE = "false";
-  return launch({ headless: options.headless });
 }
