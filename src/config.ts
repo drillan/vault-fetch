@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import yaml from "js-yaml";
 import { RESERVED_FRONTMATTER_KEYS, WAIT_UNTIL_OPTIONS } from "./types.js";
-import { ENGINE_NAMES } from "./engines/types.js";
+import { ENGINE_NAMES, isEngineName } from "./engines/types.js";
 import type { EngineName } from "./engines/types.js";
 import type { ResolvedConfig, WaitUntilOption } from "./types.js";
 
@@ -122,10 +122,17 @@ function validateWaitUntil(value: string): WaitUntilOption {
 }
 
 function validateEngineName(value: string): EngineName {
-  if (!(ENGINE_NAMES as readonly string[]).includes(value)) {
+  if (!isEngineName(value)) {
     throw new Error(`Invalid engine: "${value}". Must be one of: ${ENGINE_NAMES.join(", ")}`);
   }
-  return value as EngineName;
+  return value;
+}
+
+export function validateTimeout(seconds: number): number {
+  if (Number.isNaN(seconds) || seconds < 0) {
+    throw new Error(`Invalid timeout: ${seconds}. Must be a number of seconds >= 0`);
+  }
+  return seconds;
 }
 
 function checkFileEngineType(config: Record<string, unknown>): string | undefined {
@@ -234,10 +241,6 @@ export function resolveConfig(
     timeout = fileConfig.timeout ?? DEFAULT_TIMEOUT;
   }
 
-  if (Number.isNaN(timeout) || timeout < 0) {
-    throw new Error(`Invalid timeout: ${timeout}. Must be a number of seconds >= 0`);
-  }
-
   const rawWaitUntil = cliOptions.waitUntil ?? fileConfig.waitUntil ?? DEFAULT_WAIT_UNTIL;
   const waitUntil = validateWaitUntil(rawWaitUntil);
 
@@ -252,7 +255,7 @@ export function resolveConfig(
   return {
     dest: expandTilde(dest),
     tags,
-    timeout,
+    timeout: validateTimeout(timeout),
     waitUntil,
     engine: resolveEngine(cliOptions.engine, process.env.VAULT_FETCH_ENGINE, fileConfig.engine),
     headed: cliOptions.headed ?? false,

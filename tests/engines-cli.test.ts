@@ -67,6 +67,16 @@ describe("--engine validation in the built CLI", () => {
     }, 60_000);
   });
 
+  it.each([["fetch", ["--dest", tmpdir()]], ["login", []]])("%s rejects a timeout that is not a number of seconds", (command, extra) => {
+    // Without the check the command would go on to this missing browser.
+    const env = { CLOAKBROWSER_BINARY_PATH: join(home, "does-not-exist") };
+    for (const value of ["abc", "-1"]) {
+      const result = run([command, "http://127.0.0.1:1/", ...extra, "--timeout", value], env);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("Invalid timeout");
+    }
+  }, 60_000);
+
   it("login reports a missing browser binary as an error", () => {
     const result = run(["login", "http://127.0.0.1:1/"], {
       CLOAKBROWSER_BINARY_PATH: join(home, "does-not-exist"),

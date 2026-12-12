@@ -1,7 +1,7 @@
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getConfigDir } from "./paths.js";
-import { ENGINE_NAMES } from "./engines/types.js";
+import { isEngineName } from "./engines/types.js";
 import type { EngineName } from "./engines/types.js";
 import {
   ChallengeError,
@@ -17,7 +17,6 @@ import type { ChallengeKind, WaitUntilOption } from "./types.js";
 
 const RESULTS = ["ok", "http_error", "challenge", "timeout", "no_content", "fetch_error"] as const;
 export type HistoryResult = (typeof RESULTS)[number];
-
 
 export interface HistoryEntry {
   at: string;
@@ -79,7 +78,7 @@ function parseEntry(value: unknown): HistoryEntry {
   const record = value as Record<string, unknown>;
   if (typeof record.at !== "string" || Number.isNaN(Date.parse(record.at))) throw new Error("invalid at");
   if (typeof record.host !== "string") throw new Error("invalid host");
-  if (!isOneOf(ENGINE_NAMES, record.engine)) throw new Error("invalid engine");
+  if (!isEngineName(record.engine)) throw new Error("invalid engine");
   if (!isOneOf(WAIT_UNTIL_OPTIONS, record.waitUntil)) throw new Error("invalid waitUntil");
   if (!isOneOf(RESULTS, record.result)) throw new Error("invalid result");
   if (record.status !== undefined && typeof record.status !== "number") throw new Error("invalid status");

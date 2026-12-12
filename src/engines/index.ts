@@ -1,16 +1,14 @@
-import { EngineError } from "../errors.js";
+import { EngineError, errorText } from "../errors.js";
 import { camoufox } from "./camoufox.js";
 import { cloakbrowser } from "./cloakbrowser.js";
 import { moli } from "./moli.js";
-import { ENGINE_NAMES } from "./types.js";
+import { isEngineName } from "./types.js";
 import type { BrowserEngine, EngineName, LaunchOptions, LaunchedBrowser } from "./types.js";
 
 const ENGINES: Record<EngineName, BrowserEngine> = { cloakbrowser, moli, camoufox };
 
 export function getEngine(name: EngineName): BrowserEngine {
-  if (!(ENGINE_NAMES as readonly string[]).includes(name)) {
-    throw new EngineError(`Unknown engine: "${name}"`);
-  }
+  if (!isEngineName(name)) throw new EngineError(`Unknown engine: "${String(name)}"`);
   return ENGINES[name];
 }
 
@@ -28,7 +26,6 @@ export async function launchEngine(
     return await engine.launch(options);
   } catch (error) {
     if (error instanceof EngineError) throw error;
-    const message = error instanceof Error ? error.message : String(error);
-    throw new EngineError(`Failed to launch ${engine.name}: ${message}`, { cause: error });
+    throw new EngineError(`Failed to launch ${engine.name}: ${errorText(error)}`, { cause: error });
   }
 }

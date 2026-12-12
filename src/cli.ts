@@ -8,6 +8,7 @@ import {
   resolveConfig,
   resolveEngine,
   resolveProxy,
+  validateTimeout,
 } from "./config.js";
 import { getConfigDir } from "./paths.js";
 import { toContextProxy } from "./browser.js";
@@ -281,7 +282,7 @@ program
       const sessionsDir = getSessionDir();
       ensureSessionDir(sessionsDir);
 
-      const timeoutSec = (options.timeout as number | undefined) ?? 300;
+      const timeoutSec = validateTimeout((options.timeout as number | undefined) ?? 300);
       const proxyUrl = resolveProxy(
         options.proxy as string | undefined,
         process.env.VAULT_FETCH_PROXY,
