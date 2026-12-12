@@ -10,6 +10,7 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -106,6 +107,43 @@ describe("session permissions", () => {
     const path = saveSession("https://example.com", dir, STATE);
 
     expect(mode(path)).toBe(0o600);
+  });
+
+  it("keeps the saved session and leaves no other file when saving fails", () => {
+    ensureSessionDir(dir);
+    const path = saveSession("https://example.com", dir, STATE);
+    const before = readFileSync(path, "utf-8");
+    const unwritable = { cookies: [], origins: [], toJSON: () => { throw new Error("disk full"); } };
+
+    expect(() => saveSession("https://example.com", dir, unwritable)).toThrow("disk full");
+
+    expect(readFileSync(path, "utf-8")).toBe(before);
+    expect(readdirSync(dir)).toEqual(["example.com.json"]);
+  });
+
+  it("leaves no temporary file when the session cannot be replaced", () => {
+    mkdirSync(join(dir, "example.com.json"), { recursive: true });
+
+    expect(() => saveSession("https://example.com", dir, STATE)).toThrow();
+
+    expect(readdirSync(dir)).toEqual(["example.com.json"]);
+  });
+
+  it("does not touch a directory that is already closed to others", () => {
+    mkdirSync(dir, { recursive: true });
+    chmodSync(dir, 0o500);
+
+    ensureSessionDir(dir);
+
+    expect(mode(dir)).toBe(0o500);
+    chmodSync(dir, 0o700);
+  });
+
+  it.runIf(process.getuid?.() !== 0)("names a directory whose permissions cannot be changed", () => {
+    // Owned by root on every Linux and macOS system.
+    expect(() => { ensureSessionDir("/usr"); }).toThrow(
+      /Cannot restrict \/usr to its owner.*login cookies.*EPERM/,
+    );
   });
 
   it("saves even if the directory was deleted during the login", () => {
