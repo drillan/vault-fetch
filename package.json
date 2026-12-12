@@ -33,11 +33,11 @@
     "prepublishOnly": "npm run lint && npm run typecheck && npm run build && npm test"
   },
   "engines": {
-    "node": "^20.19.0 || >=22.12.0"
+    "node": ">=22.13.0"
   },
   "dependencies": {
     "@mozilla/readability": "^0.6.0",
-    "@opendocsg/pdf2md": "^0.2.5",
+    "@opendocsg/pdf2md": "^0.4.1",
     "cloakbrowser": "0.6.5",
     "commander": "^14.0.3",
     "js-yaml": "^4.1.1",

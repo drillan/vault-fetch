@@ -16,6 +16,12 @@
 - Invalid timeout values (not a number, or negative) are now rejected by `fetch` and `login`
 - A `fetch` interrupted by SIGINT, SIGTERM or SIGHUP now closes its browser and ends by that signal instead of exit code 1 or 130
 - If closing the browser also fails after a failed fetch, both errors are shown
+- Node.js 22.13 or later is now required. PDF conversion does not work on Node.js 20, and `jsdom` needs 22.13
+
+### Fixed
+
+- PDF conversion failed with `Cannot read properties of undefined (reading 'toLowerCase')` on installs made since `unpdf` 1.9.0 came out (2026-10-15), including 0.6.0. `@opendocsg/pdf2md` is now 0.4.1, which supports it
+- PDF text no longer loses a hyphen followed by a space, such as the one in "2019 - 2021"
 
 ## [0.6.0] - 2026-12-02
 

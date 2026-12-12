@@ -28,7 +28,7 @@ npm install -g vault-fetch
 
 ライセンスキーやユーザー登録は不要です。vault-fetch は CloakBrowser を 0.6.5 に固定しています。0.6.5 は無料のバイナリをキーなしで使える最後のバージョンで（Linux x64・Windows x64 は Chromium v146、macOS は v145）、0.7.0 以降は起動のたびにライセンスキーが必要です。キーが必要な新しいバイナリに置き換わらないよう、vault-fetch は起動時に `CLOAKBROWSER_AUTO_UPDATE=false` を設定してバイナリの自動更新を止めます。
 
-Node.js は `^20.19.0 || >=22.12.0` が必要です（CloakBrowser 0.6.5 の対応範囲）。
+Node.js 22.13 以降が必要です。
 
 ### ブラウザエンジン
 
@@ -39,7 +39,7 @@ Node.js は `^20.19.0 || >=22.12.0` が必要です（CloakBrowser 0.6.5 の対�
 | ブラウザ | ステルス Chromium | [Moli](https://github.com/lexmount/moli) | [Camoufox](https://github.com/daijro/camoufox)（Firefox ベース） |
 | `login` と `--headed` | 可 | 不可 | 可 |
 | 導入方法 | 初回実行時に自動 | `PATH` にある `moli` コマンド | npm パッケージとブラウザ本体 |
-| Node.js | `^20.19.0 \|\| >=22.12.0` | `cloakbrowser` と同じ | 22.15 以降 |
+| Node.js | 22.13 以降 | `cloakbrowser` と同じ | 22.15 以降 |
 | ディスク容量 | 約 700 MB | 約 110 MB | 約 2.4 GB |
 
 **エンジンは自動では切り替わりません。** 取得に失敗すると、エラーを表示して終了コード 1 で終わります。別のエンジンを試すときは、`--engine` を指定して実行し直してください。たとえば 2026 年 12 月に 1、2 回ずつ試したとき、spglobal.com は CloakBrowser と Camoufox に 403 を返し、Moli では取得できました。

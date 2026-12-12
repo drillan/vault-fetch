@@ -28,7 +28,7 @@ npm install -g vault-fetch
 
 No license key or sign-up is needed. vault-fetch pins CloakBrowser to 0.6.5, the last release that runs its free binary without a key (Chromium v146 on Linux x64 / Windows x64, v145 on macOS); 0.7.0 and later require a license key on every launch. vault-fetch also sets `CLOAKBROWSER_AUTO_UPDATE=false` at launch so the binary is not replaced by a newer build that may require a key.
 
-Requires Node.js `^20.19.0 || >=22.12.0` (the range CloakBrowser 0.6.5 supports).
+Requires Node.js 22.13 or later.
 
 ### Browser Engines
 
@@ -39,7 +39,7 @@ CloakBrowser is the default and needs no extra setup. Moli and Camoufox are opti
 | Browser | Stealth Chromium | [Moli](https://github.com/lexmount/moli) | [Camoufox](https://github.com/daijro/camoufox) (Firefox-based) |
 | `login` and `--headed` | Yes | No | Yes |
 | Installation | Automatic on first run | `moli` command on `PATH` | npm package and browser |
-| Node.js | `^20.19.0 \|\| >=22.12.0` | Same as `cloakbrowser` | 22.15 or later |
+| Node.js | 22.13 or later | Same as `cloakbrowser` | 22.15 or later |
 | Disk space | About 700 MB | About 110 MB | About 2.4 GB |
 
 **Engines are never switched automatically.** If a fetch fails, vault-fetch reports the error and exits with code 1; run it again with another `--engine` if you want to try one. For example, in a December 2026 trial of one or two fetches, spglobal.com answered 403 to CloakBrowser and Camoufox but worked with Moli.
