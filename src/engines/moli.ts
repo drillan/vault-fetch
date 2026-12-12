@@ -1,91 +1,92 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { createServer } from "node:net";
 import process from "node:process";
 import { chromium } from "playwright-core";
 import { EngineError } from "../errors.js";
 import type { BrowserEngine, LaunchOptions, LaunchedBrowser } from "./types.js";
 
 const STARTUP_TIMEOUT_MS = 10_000;
-const PROBE_INTERVAL_MS = 50;
+const CLOSE_TIMEOUT_MS = 5_000;
 const STOP_GRACE_MS = 5_000;
 const OUTPUT_TAIL_BYTES = 4_096;
 const PROJECT_URL = "https://github.com/lexmount/moli";
+const ANSI_CODES = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
+const LISTENING_LINE = /protocol server listening addr=127\.0\.0\.1:(\d+)\s*$/;
 
-export function moliArgs(port: number, loadResources: boolean): string[] {
-  const args = ["serve", "--host", "127.0.0.1", "--port", String(port), "--lazy"];
+// Port 0 plus the address moli prints, never a port picked beforehand: a port
+// released before moli binds it could be taken by another process, and we
+// would then drive that process's browser.
+export function moliArgs(loadResources: boolean): string[] {
+  const args = ["serve", "--host", "127.0.0.1", "--port", "0", "--log-level", "info", "--lazy"];
   if (loadResources) args.push("--resource");
   return args;
 }
 
-// A fixed port such as moli's default 9222 could belong to a moli that someone
-// else started, and connecting to it would drive their browser.
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      if (address === null || typeof address === "string") {
-        server.close();
-        reject(new Error("Could not read the port assigned by the OS"));
-        return;
-      }
-      server.close((closeError) => {
-        if (closeError) reject(closeError);
-        else resolve(address.port);
-      });
-    });
-  });
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 interface MoliProcess {
-  child: ChildProcess;
+  /** Resolves with the port moli reports; never settles if moli never reports one. */
+  listening: Promise<number>;
+  /** Resolves with a description of the exit. */
   exited: Promise<string>;
-  output(): string;
-  /** Rejects if moli cannot be spawned (for example, it is not installed). */
+  /** Rejects when moli cannot be spawned. */
   spawnFailed: Promise<never>;
+  /** Settles once no child is alive any more, whether it exited or never started. */
+  gone: Promise<void>;
+  output(): string;
   stop(): Promise<void>;
-}
-
-function describeExit(code: number | null, signal: NodeJS.Signals | null): string {
-  return signal !== null ? `signal ${signal}` : `exit code ${String(code)}`;
+  kill(): void;
 }
 
 function spawnMoli(args: string[]): MoliProcess {
-  const child = spawn("moli", args, { stdio: ["ignore", "pipe", "pipe"] });
+  const child: ChildProcess = spawn("moli", args, { stdio: ["ignore", "pipe", "pipe"] });
   let tail = "";
-  const collect = (chunk: Buffer): void => {
-    tail = (tail + chunk.toString()).slice(-OUTPUT_TAIL_BYTES);
+  let resolveListening: (port: number) => void = () => undefined;
+  const listening = new Promise<number>((resolve) => {
+    resolveListening = resolve;
+  });
+
+  // Partial lines are buffered per stream because a chunk can end mid-line.
+  const watch = (stream: NodeJS.ReadableStream | null): void => {
+    let pending = "";
+    stream?.on("data", (chunk: Buffer) => {
+      const text = chunk.toString();
+      tail = (tail + text).slice(-OUTPUT_TAIL_BYTES);
+      pending += text;
+      const lines = pending.split("\n");
+      pending = lines.pop() ?? "";
+      for (const line of lines) {
+        const match = LISTENING_LINE.exec(line.replace(ANSI_CODES, ""));
+        if (match?.[1] !== undefined) resolveListening(Number(match[1]));
+      }
+    });
   };
-  child.stdout.on("data", collect);
-  child.stderr.on("data", collect);
+  watch(child.stdout);
+  watch(child.stderr);
 
   const exited = new Promise<string>((resolve) => {
     child.once("exit", (code, signal) => {
-      resolve(describeExit(code, signal));
+      resolve(signal !== null ? `signal ${signal}` : `exit code ${String(code)}`);
     });
   });
   const spawnFailed = new Promise<never>((_resolve, reject) => {
     child.once("error", (error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") {
-        reject(
-          new EngineError(
-            `The moli command was not found on PATH. Install it from ${PROJECT_URL}`,
-            { cause: error },
-          ),
-        );
-      } else {
-        reject(new EngineError(`Failed to start moli: ${error.message}`, { cause: error }));
-      }
+      reject(
+        error.code === "ENOENT"
+          ? new EngineError(`The moli command was not found on PATH. Install it from ${PROJECT_URL}`, {
+              cause: error,
+            })
+          : new EngineError(`Failed to start moli: ${error.message}`, { cause: error }),
+      );
     });
   });
-  // Without a handler, a spawn failure after startup finished would crash the process.
-  spawnFailed.catch(() => undefined);
+  // Node emits `error` but no `exit` when spawning fails.
+  const gone = Promise.race([exited.then(() => undefined), spawnFailed.catch(() => undefined)]);
 
   const hasExited = (): boolean => child.exitCode !== null || child.signalCode !== null;
 
-  // SIGTERM first so moli can clean up; SIGKILL only after a grace period.
   async function stop(): Promise<void> {
     if (hasExited() || child.pid === undefined) return;
     child.kill("SIGTERM");
@@ -102,99 +103,92 @@ function spawnMoli(args: string[]): MoliProcess {
     await exited;
   }
 
-  return { child, exited, output: () => tail, spawnFailed, stop };
+  return {
+    listening,
+    exited,
+    spawnFailed,
+    gone,
+    output: () => tail.replace(ANSI_CODES, "").trim(),
+    stop,
+    kill: () => child.kill("SIGKILL"),
+  };
 }
 
-/**
- * Terminating signals reach vault-fetch while moli is alive. Node's default
- * action would end vault-fetch and orphan moli, so moli is stopped first and
- * the same signal is then re-raised for the default action.
- */
+// Node's default action for SIGINT/SIGTERM would end vault-fetch and orphan
+// moli, so the handlers stay until the child is gone and the first signal is
+// re-raised only then. A second signal means the user is impatient: SIGKILL.
 function guardSignals(proc: MoliProcess): void {
+  let first: NodeJS.Signals | undefined;
   const handlers = new Map<NodeJS.Signals, () => void>();
-  const remove = (): void => {
-    for (const [signal, handler] of handlers) process.removeListener(signal, handler);
-    handlers.clear();
-  };
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     const handler = (): void => {
-      remove();
-      proc.stop().then(
-        () => process.kill(process.pid, signal),
-        (error: unknown) => {
-          console.error(`Error: failed to stop moli: ${error instanceof Error ? error.message : String(error)}`);
-          process.kill(process.pid, signal);
-        },
-      );
+      if (first !== undefined) {
+        proc.kill();
+        return;
+      }
+      first = signal;
+      proc.stop().catch((error: unknown) => {
+        console.error(`Error: failed to stop moli: ${errorText(error)}`);
+      });
     };
     handlers.set(signal, handler);
     process.on(signal, handler);
   }
-  void proc.exited.then(remove);
+  void proc.gone.then(() => {
+    for (const [signal, handler] of handlers) process.removeListener(signal, handler);
+    if (first !== undefined) process.kill(process.pid, first);
+  });
 }
 
-async function probeVersion(port: number, deadline: number): Promise<boolean> {
-  const remaining = deadline - Date.now();
-  if (remaining <= 0) return false;
-  try {
-    const response = await fetch(`http://127.0.0.1:${String(port)}/json/version`, {
-      signal: AbortSignal.timeout(remaining),
-    });
-    return response.ok;
-  } catch {
-    // Connection refused is the expected answer until moli is listening.
-    return false;
-  }
+function withOutput(proc: MoliProcess, message: string): EngineError {
+  const output = proc.output();
+  return new EngineError(output === "" ? message : `${message}\n${output}`);
 }
 
-async function waitUntilReady(proc: MoliProcess, port: number, deadline: number): Promise<void> {
-  const cancel = new AbortController();
-  const poll = (async (): Promise<boolean> => {
-    while (!cancel.signal.aborted && Date.now() < deadline) {
-      if (await probeVersion(port, deadline)) return true;
-      await new Promise((resolve) => setTimeout(resolve, PROBE_INTERVAL_MS));
-    }
-    return false;
-  })();
-  let outcome: string;
+/** Waits for `step`, failing if moli exits, cannot be spawned or the deadline passes. */
+async function duringStartup<T>(
+  proc: MoliProcess,
+  step: Promise<T>,
+  deadline: number,
+  what: string,
+): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(withOutput(proc, `moli ${what} within the startup limit`));
+    }, Math.max(0, deadline - Date.now()));
+  });
+  const exit = proc.exited.then((how): never => {
+    throw withOutput(proc, `moli exited during startup (${how})`);
+  });
+  // The race may be lost by `step`; its late rejection must not go unhandled.
+  step.catch(() => undefined);
+  exit.catch(() => undefined);
   try {
-    outcome = await Promise.race([
-      poll.then((ok) => (ok ? "ready" : "timeout")),
-      proc.exited,
-      proc.spawnFailed,
-    ]);
+    return await Promise.race([step, exit, proc.spawnFailed, timeout]);
   } finally {
-    cancel.abort();
+    clearTimeout(timer);
   }
-  if (outcome === "ready") return;
-  const output = proc.output().trim();
-  const detail = output === "" ? "" : `\n${output}`;
-  if (outcome === "timeout") {
-    throw new EngineError(`moli did not become ready within the startup limit${detail}`);
-  }
-  throw new EngineError(`moli exited before it was ready (${outcome})${detail}`);
 }
 
-async function connect(port: number, deadline: number): Promise<LaunchedBrowser["browser"]> {
-  const remaining = deadline - Date.now();
-  if (remaining <= 0) throw new EngineError("moli startup limit reached before connecting");
+async function connect(proc: MoliProcess, port: number, deadline: number): Promise<LaunchedBrowser["browser"]> {
+  const connecting = chromium
+    .connectOverCDP(`http://127.0.0.1:${String(port)}`, { timeout: Math.max(1, deadline - Date.now()) })
+    .catch((error: unknown) => {
+      throw withOutput(proc, `Could not connect to moli over CDP: ${errorText(error)}`);
+    });
+  return duringStartup(proc, connecting, deadline, "did not accept a CDP connection");
+}
+
+async function withLimit<T>(work: Promise<T>, limitMs: number, what: string): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const limit = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
-      reject(new EngineError("moli did not accept a CDP connection within the startup limit"));
-    }, remaining);
+      reject(new Error(`${what} did not finish within ${String(limitMs)} ms`));
+    }, limitMs);
   });
-  const connecting = chromium.connectOverCDP(`http://127.0.0.1:${String(port)}`, {
-    timeout: remaining,
-  });
-  // The limit may win the race; the abandoned attempt must not become an unhandled rejection.
-  connecting.catch(() => undefined);
   try {
-    return await Promise.race([connecting, limit]);
-  } catch (error) {
-    if (error instanceof EngineError) throw error;
-    const message = error instanceof Error ? error.message : String(error);
-    throw new EngineError(`Could not connect to moli over CDP: ${message}`, { cause: error });
+    return await Promise.race([work, limit]);
   } finally {
     clearTimeout(timer);
   }
@@ -203,24 +197,22 @@ async function connect(port: number, deadline: number): Promise<LaunchedBrowser[
 export async function launchMoli(
   options: LaunchOptions,
   startupTimeoutMs: number = STARTUP_TIMEOUT_MS,
+  closeTimeoutMs: number = CLOSE_TIMEOUT_MS,
 ): Promise<LaunchedBrowser> {
   const deadline = Date.now() + startupTimeoutMs;
-  const port = await freePort();
-  const proc = spawnMoli(moliArgs(port, options.loadResources));
+  const proc = spawnMoli(moliArgs(options.loadResources));
   guardSignals(proc);
-  // A child that exits while connecting rejects pending Playwright calls at once.
   let browser: LaunchedBrowser["browser"];
   try {
-    await waitUntilReady(proc, port, deadline);
-    browser = await connect(port, deadline);
+    const port = await duringStartup(proc, proc.listening, deadline, "did not report its port");
+    browser = await connect(proc, port, deadline);
   } catch (startupError) {
     try {
       await proc.stop();
     } catch (stopError) {
       throw new AggregateError(
         [startupError, stopError],
-        `${startupError instanceof Error ? startupError.message : String(startupError)}\n` +
-          `Also failed to stop moli: ${stopError instanceof Error ? stopError.message : String(stopError)}`,
+        `${errorText(startupError)}\nAlso failed to stop moli: ${errorText(stopError)}`,
         { cause: stopError },
       );
     }
@@ -231,7 +223,7 @@ export async function launchMoli(
     async close(): Promise<void> {
       const failures: unknown[] = [];
       try {
-        await browser.close();
+        await withLimit(browser.close(), closeTimeoutMs, "browser.close()");
       } catch (error) {
         failures.push(error);
       }
@@ -242,10 +234,7 @@ export async function launchMoli(
       }
       if (failures.length === 1) throw failures[0];
       if (failures.length > 1) {
-        throw new AggregateError(
-          failures,
-          failures.map((e) => (e instanceof Error ? e.message : String(e))).join("\n"),
-        );
+        throw new AggregateError(failures, failures.map(errorText).join("\n"));
       }
     },
   };
