@@ -3,8 +3,18 @@ import {
   getSessionPath,
   sessionExists,
   getSessionDir,
+  ensureSessionDir,
+  saveSession,
 } from "../src/session.js";
-import { writeFileSync, mkdirSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -47,5 +57,61 @@ describe("getSessionDir", () => {
     const dir = getSessionDir();
     expect(dir).toContain("vault-fetch");
     expect(dir).toContain("sessions");
+  });
+});
+
+describe("session permissions", () => {
+  const STATE = { cookies: [], origins: [{ origin: "https://example.com", localStorage: [] }] };
+  let root: string;
+  let dir: string;
+
+  const mode = (path: string): number => statSync(path).mode & 0o777;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "vault-fetch-session-mode-"));
+    dir = join(root, "vault-fetch", "sessions");
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("creates the directory for the owner only", () => {
+    ensureSessionDir(dir);
+    expect(mode(dir)).toBe(0o700);
+  });
+
+  it("saves the state in a file only the owner can read", () => {
+    ensureSessionDir(dir);
+    const path = saveSession("https://example.com/login", dir, STATE);
+    expect(path).toBe(join(dir, "example.com.json"));
+    expect(mode(path)).toBe(0o600);
+    expect(JSON.parse(readFileSync(path, "utf-8"))).toEqual(STATE);
+  });
+
+  it("restricts a directory and sessions saved by earlier versions", () => {
+    mkdirSync(dir, { recursive: true });
+    const older = join(dir, "note.com.json");
+    writeFileSync(older, "{}");
+    chmodSync(older, 0o644);
+    chmodSync(dir, 0o755);
+
+    ensureSessionDir(dir);
+
+    expect(mode(dir)).toBe(0o700);
+    expect(mode(older)).toBe(0o600);
+    expect(readFileSync(older, "utf-8")).toBe("{}");
+  });
+
+  it("replaces an older, longer session completely", () => {
+    ensureSessionDir(dir);
+    const path = join(dir, "example.com.json");
+    writeFileSync(path, "x".repeat(5000));
+    chmodSync(path, 0o644);
+
+    saveSession("https://example.com", dir, STATE);
+
+    expect(mode(path)).toBe(0o600);
+    expect(JSON.parse(readFileSync(path, "utf-8"))).toEqual(STATE);
   });
 });

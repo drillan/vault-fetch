@@ -19,7 +19,7 @@ import { convertToMarkdown } from "./converter.js";
 import { writeMarkdownFile, buildFrontmatter } from "./writer.js";
 import {
   getSessionDir,
-  getSessionPath,
+  saveSession,
   ensureSessionDir,
 } from "./session.js";
 import { ENGINE_NAMES } from "./engines/types.js";
@@ -302,8 +302,7 @@ program
       process.stdin.pause();
       process.stdin.unref();
 
-      const sessionPath = getSessionPath(url, sessionsDir);
-      await context.storageState({ path: sessionPath });
+      const sessionPath = saveSession(url, sessionsDir, await context.storageState());
       console.error(`Session saved: ${sessionPath}`);
     } catch (error) {
       printErrors([error]);

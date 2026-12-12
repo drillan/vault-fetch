@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Security
+
+- `login` now saves sessions, which contain login cookies, so that only the owner can read them (file mode 0600, directory 0700). Earlier versions used the default permissions, usually readable by other users of the machine. Existing sessions are restricted the next time `login` runs
+
 ## [0.7.0] - 2026-12-12
 
 ### Added
