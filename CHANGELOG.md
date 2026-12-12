@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `fetch` now fails if a saved session exists but cannot be read, instead of saving the page as a visitor sees it. Use `--skip-session` to fetch without it
+
 ### Security
 
 - `login` now saves sessions, which contain login cookies, so that only the owner can read them on Linux and macOS (file mode 0600, directory 0700). Earlier versions used the default permissions, usually readable by other users of the machine. The next `login` closes an existing directory, which protects the sessions in it, but files of other sites keep their old mode, which matters if you copy them elsewhere. To restrict everything at once, run `chmod 700 ~/.config/vault-fetch/sessions && chmod 600 ~/.config/vault-fetch/sessions/*.json`. `login` fails if the directory cannot be restricted

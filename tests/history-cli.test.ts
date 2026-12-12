@@ -113,6 +113,15 @@ describe("fetch history in the built CLI", () => {
     expect(records()).toEqual([]);
   }, 60_000);
 
+  it("does not record a saved session that cannot be read", async () => {
+    mkdirSync(join(home, ".config", "vault-fetch", "sessions", "127.0.0.1.json"), { recursive: true });
+    const result = await run(fetchArgs("/article", "--dry-run"));
+    expect(result.code).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toMatch(/Cannot read the saved session .*127\.0\.0\.1\.json/);
+    expect(records()).toEqual([]);
+  }, 60_000);
+
   it("fetches a file: URL but does not record it", async () => {
     const page = join(dest, "page.html");
     writeFileSync(page, "<html><head><title>t</title></head><body><p>local text</p></body></html>");

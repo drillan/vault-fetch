@@ -1,9 +1,24 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+
+const { chmod } = vi.hoisted(() => ({ chmod: { ignored: false } }));
+
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...fs,
+    chmodSync: (...args: Parameters<typeof fs.chmodSync>) => {
+      if (!chmod.ignored) fs.chmodSync(...args);
+    },
+  };
+});
+
+import { SessionError } from "../src/errors.js";
 import {
   getSessionPath,
-  sessionExists,
   getSessionDir,
   ensureSessionDir,
+  prepareSessionTarget,
+  readSession,
   saveSession,
 } from "../src/session.js";
 import {
@@ -11,6 +26,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  lstatSync,
   readFileSync,
   rmSync,
   statSync,
@@ -32,25 +48,39 @@ describe("getSessionPath", () => {
   });
 });
 
-describe("sessionExists", () => {
-  let tmpDir: string;
+describe("readSession", () => {
+  let dir: string;
 
   beforeEach(() => {
-    tmpDir = join(tmpdir(), `vault-fetch-session-${Date.now()}`);
-    mkdirSync(tmpDir, { recursive: true });
+    dir = mkdtempSync(join(tmpdir(), "vault-fetch-session-read-"));
   });
 
   afterEach(() => {
-    rmSync(tmpDir, { recursive: true, force: true });
+    chmodSync(dir, 0o700);
+    rmSync(dir, { recursive: true, force: true });
   });
 
-  it("returns false when no session file exists", () => {
-    expect(sessionExists("https://example.com", tmpDir)).toBe(false);
+  it("returns null when nothing was saved", () => {
+    expect(readSession("https://example.com", dir)).toBeNull();
+    expect(readSession("https://example.com", join(dir, "missing"))).toBeNull();
   });
 
-  it("returns true when session file exists", () => {
-    writeFileSync(join(tmpDir, "example.com.json"), "{}");
-    expect(sessionExists("https://example.com", tmpDir)).toBe(true);
+  it("returns the saved state", () => {
+    const state = { cookies: [], origins: [] };
+    saveSession("https://example.com", dir, state);
+    expect(readSession("https://example.com/page", dir)).toEqual(state);
+  });
+
+  it.runIf(process.getuid?.() !== 0)("fails when the directory cannot be entered", () => {
+    saveSession("https://example.com", dir, { cookies: [], origins: [] });
+    chmodSync(dir, 0o000);
+    expect(() => readSession("https://example.com", dir)).toThrow(SessionError);
+    expect(() => readSession("https://example.com", dir)).toThrow(/example\.com\.json.*EACCES/);
+  });
+
+  it("fails when the file is broken", () => {
+    writeFileSync(join(dir, "example.com.json"), "");
+    expect(() => readSession("https://example.com", dir)).toThrow(SessionError);
   });
 });
 
@@ -144,6 +174,47 @@ describe("session permissions", () => {
     expect(() => { ensureSessionDir("/usr"); }).toThrow(
       /Cannot restrict \/usr to its owner.*login cookies.*EPERM/,
     );
+  });
+
+  it("fails when the file system ignores the permission change", () => {
+    mkdirSync(dir, { recursive: true });
+    chmodSync(dir, 0o755);
+    chmod.ignored = true;
+    try {
+      expect(() => { ensureSessionDir(dir); }).toThrow(/Cannot restrict .*login cookies/);
+    } finally {
+      chmod.ignored = false;
+    }
+  });
+
+  it("writes through a symbolic link", () => {
+    ensureSessionDir(dir);
+    const target = join(root, "elsewhere.json");
+    writeFileSync(target, "{}");
+    const link = join(dir, "example.com.json");
+    symlinkSync(target, link);
+
+    saveSession("https://example.com", dir, STATE);
+
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(readFileSync(target, "utf-8"))).toEqual(STATE);
+    expect(mode(target)).toBe(0o600);
+  });
+
+  it("refuses a link without a target before the login starts", () => {
+    ensureSessionDir(dir);
+    symlinkSync(join(root, "unmounted", "example.json"), join(dir, "example.com.json"));
+    expect(() => prepareSessionTarget("https://example.com", dir)).toThrow(/ENOENT/);
+  });
+
+  it("is not stopped by a temporary file left by a killed login", () => {
+    ensureSessionDir(dir);
+    const left = join(dir, `example.com.json.${String(process.pid)}.tmp`);
+    writeFileSync(left, "left");
+
+    saveSession("https://example.com", dir, STATE);
+
+    expect(readFileSync(left, "utf-8")).toBe("left");
   });
 
   it("saves even if the directory was deleted during the login", () => {

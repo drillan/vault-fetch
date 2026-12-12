@@ -7,7 +7,7 @@ import { cleanUpOnInterrupt } from "./interrupt.js";
 import { isNavigatingError, isPdfContentType, openPage } from "./navigation.js";
 import type { OpenedPage } from "./navigation.js";
 import type { FetchResult, PdfFetchResult, ResolvedConfig } from "./types.js";
-import { getSessionPath, sessionExists } from "./session.js";
+import { readSession } from "./session.js";
 
 interface BlockingOptions {
   blockImages: boolean;
@@ -83,8 +83,9 @@ async function preparePage(
   }
 
   // Load session if available and not disabled
-  if (!config.noSession && sessionExists(url, sessionsDir)) {
-    contextOptions.storageState = getSessionPath(url, sessionsDir);
+  if (!config.noSession) {
+    const session = readSession(url, sessionsDir);
+    if (session !== null) contextOptions.storageState = session;
   }
 
   const context = await browser.newContext(contextOptions);

@@ -31,6 +31,10 @@ export class SelectorError extends Error {
   override name = "SelectorError";
 }
 
+export class SessionError extends Error {
+  override name = "SessionError";
+}
+
 export class NoContentError extends Error {
   override name = "NoContentError";
 }

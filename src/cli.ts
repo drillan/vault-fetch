@@ -20,7 +20,7 @@ import { writeMarkdownFile, buildFrontmatter } from "./writer.js";
 import {
   getSessionDir,
   saveSession,
-  ensureSessionDir,
+  prepareSessionTarget,
 } from "./session.js";
 import { ENGINE_NAMES } from "./engines/types.js";
 import type { LaunchedBrowser } from "./engines/types.js";
@@ -280,7 +280,7 @@ program
         ),
       );
       const sessionsDir = getSessionDir();
-      ensureSessionDir(sessionsDir);
+      prepareSessionTarget(url, sessionsDir);
 
       const timeoutSec = validateTimeout((options.timeout as number | undefined) ?? 300);
       const proxyUrl = resolveProxy(

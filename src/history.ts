@@ -10,6 +10,7 @@ import {
   NoContentError,
   OptionError,
   SelectorError,
+  SessionError,
   errorText,
 } from "./errors.js";
 import { CHALLENGE_KINDS, WAIT_UNTIL_OPTIONS } from "./types.js";
@@ -48,7 +49,12 @@ export function getHistoryPath(): string {
  * nothing about the site and engine, so it is not recorded.
  */
 export function classifyFailure(error: unknown): Outcome | null {
-  if (error instanceof EngineError || error instanceof SelectorError || error instanceof OptionError) {
+  if (
+    error instanceof EngineError ||
+    error instanceof SelectorError ||
+    error instanceof SessionError ||
+    error instanceof OptionError
+  ) {
     return null;
   }
   if (error instanceof HttpStatusError) return { result: "http_error", status: error.status };
