@@ -21,6 +21,7 @@ import {
   getSessionPath,
   ensureSessionDir,
 } from "./session.js";
+import { ENGINE_NAMES } from "./engines/types.js";
 import type { LaunchedBrowser } from "./engines/types.js";
 import type { Metadata, WaitUntilOption } from "./types.js";
 
@@ -48,7 +49,7 @@ program
   .description("Fetch a page and save as Markdown")
   .argument("<url>", "URL to fetch")
   .option("--dest <path>", "Destination directory")
-  .option("--engine <name>", "Browser engine: cloakbrowser (default)")
+  .option("--engine <name>", `Browser engine: ${ENGINE_NAMES.join(", ")} (default: cloakbrowser)`)
   .option("--headed", "Run browser in headed mode")
   .option("--selector <css>", "CSS selector to extract")
   .option("--timeout <seconds>", "Timeout in seconds", parseInt)
@@ -173,7 +174,7 @@ program
   .command("login")
   .description("Login to a site and save session")
   .argument("<url>", "URL to login")
-  .option("--engine <name>", "Browser engine: cloakbrowser (default)")
+  .option("--engine <name>", `Browser engine: ${ENGINE_NAMES.join(", ")} (default: cloakbrowser)`)
   .option("--timeout <seconds>", "Login timeout in seconds", parseInt)
   .option("--proxy <url>", "HTTP/HTTPS proxy URL (e.g. http://host:port)")
   .action(async (url: string, options: Record<string, unknown>) => {

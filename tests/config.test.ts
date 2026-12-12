@@ -225,6 +225,22 @@ describe("resolveEngine", () => {
     expect(resolveEngine(undefined, undefined, "cloakbrowser")).toBe("cloakbrowser");
   });
 
+  it("prefers the CLI value moli over the env and file values", () => {
+    expect(resolveEngine("moli", "cloakbrowser", "cloakbrowser")).toBe("moli");
+  });
+
+  it("prefers the env value moli over the file value", () => {
+    expect(resolveEngine(undefined, "moli", "cloakbrowser")).toBe("moli");
+  });
+
+  it("uses the file value moli when nothing else is set", () => {
+    expect(resolveEngine(undefined, undefined, "moli")).toBe("moli");
+  });
+
+  it("prefers the CLI value cloakbrowser over an env value moli", () => {
+    expect(resolveEngine("cloakbrowser", "moli", undefined)).toBe("cloakbrowser");
+  });
+
   it("rejects an invalid env value", () => {
     expect(() => resolveEngine(undefined, "firefox", undefined)).toThrow('Invalid engine: "firefox"');
   });

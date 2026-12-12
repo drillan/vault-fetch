@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -41,6 +41,31 @@ describe("--engine validation in the built CLI", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('Invalid engine: "firefox"');
   }, 60_000);
+
+  describe.each([
+    ["--engine", ["--engine", "moli"], {}, null],
+    ["env", [], { VAULT_FETCH_ENGINE: "moli" }, null],
+    ["config file", [], {}, "engine: moli\ndest: /tmp\n"],
+  ] as const)("moli selected by %s", (_label, flags, env, configFile) => {
+    beforeEach(() => {
+      if (configFile !== null) {
+        mkdirSync(join(home, ".config", "vault-fetch"), { recursive: true });
+        writeFileSync(join(home, ".config", "vault-fetch", "config.yaml"), configFile);
+      }
+    });
+
+    it("login exits 1 because moli cannot show a window", () => {
+      const result = run(["login", "http://127.0.0.1:1/", ...flags], { ...env });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("moli engine cannot show a browser window");
+    }, 60_000);
+
+    it("fetch --headed exits 1 because moli cannot show a window", () => {
+      const result = run(["fetch", "http://127.0.0.1:1/", "--dest", tmpdir(), "--headed", ...flags], { ...env });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("moli engine cannot show a browser window");
+    }, 60_000);
+  });
 
   it("login reports a missing browser binary as an error", () => {
     const result = run(["login", "http://127.0.0.1:1/"], {
