@@ -98,7 +98,7 @@ describe("fetch history in the built CLI", () => {
 
   const unrecorded: [string, (base: string, destDir: string) => string[], string][] = [
     ["a selector that matches nothing", (base, d) => ["fetch", `${base}/article`, "--dest", d, "--selector", "#nothing", "--dry-run"], "Selector not found: #nothing"],
-    ["a selector with bad syntax", (base, d) => ["fetch", `${base}/article`, "--dest", d, "--selector", "[", "--dry-run"], "Error:"],
+    ["a selector with bad syntax", (base, d) => ["fetch", `${base}/article`, "--dest", d, "--selector", "[", "--dry-run"], "while parsing css selector \"[\""],
     ["a URL that cannot be parsed", (_base, d) => ["fetch", "not a url", "--dest", d, "--dry-run"], "Invalid URL: not a url"],
     ["a missing destination", (base, d) => ["fetch", `${base}/article`, "--dest", join(d, "missing")], "Destination directory does not exist"],
     ["moli with --headed", (base, d) => ["fetch", `${base}/article`, "--dest", d, "--engine", "moli", "--headed", "--dry-run"], "moli engine cannot show a browser window"],

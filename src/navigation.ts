@@ -9,7 +9,7 @@ const POLL_INTERVAL_MS = 250;
 const READ_LIMIT_MS = 2_000;
 
 export type OpenedPage =
-  | { kind: "download"; url: string; afterChallenge: boolean }
+  | { kind: "download"; url: string }
   | { kind: "page"; response: Response; afterChallenge: boolean };
 
 export interface OpenOptions {
@@ -177,7 +177,7 @@ function challengeError(visit: Visit, check: SeenCheck): ChallengeError {
 /** The download the check led to. Later pages can start downloads of their own. */
 function downloadFromCheck(visit: Visit, check: SeenCheck): OpenedPage | null {
   if (visit.download === null || visit.latest !== check.document) return null;
-  return { kind: "download", url: visit.download.url(), afterChallenge: true };
+  return { kind: "download", url: visit.download.url() };
 }
 
 /** goto timed out: one look at the page tells a check that never goes idle from a slow page. */
@@ -276,7 +276,7 @@ async function open(visit: Visit, timeoutMs: number): Promise<OpenedPage> {
   } catch (error) {
     // goto throws this when the server sends Content-Disposition: attachment.
     if (errorText(error).includes("Download is starting")) {
-      return { kind: "download", url: visit.url, afterChallenge: false };
+      return { kind: "download", url: visit.url };
     }
     if (isTimeoutError(error)) return afterGotoTimeout(visit, error);
     throw error;

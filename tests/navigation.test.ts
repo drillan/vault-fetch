@@ -64,7 +64,7 @@ describe("openPage", () => {
 
   function summary(opened: OpenedPage): Record<string, unknown> {
     if (opened.kind === "download") {
-      return { kind: opened.kind, path: new URL(opened.url).pathname, afterChallenge: opened.afterChallenge };
+      return { kind: opened.kind, path: new URL(opened.url).pathname };
     }
     return {
       kind: opened.kind,
@@ -195,7 +195,7 @@ describe("openPage", () => {
 
     it("returns the download a check starts at once", async () => {
       const opened = await open("/check403-now-attached", waitUntil, 3_000);
-      expect(summary(opened)).toEqual({ kind: "download", path: "/attached.pdf", afterChallenge: true });
+      expect(summary(opened)).toEqual({ kind: "download", path: "/attached.pdf" });
     }, LIMIT);
   });
 
@@ -204,12 +204,12 @@ describe("openPage", () => {
     ["/fast-attached", "networkidle"],
   ] as const)("returns the URL of a download a check leads to (%s, %s)", async (path, waitUntil) => {
     const opened = await open(path, waitUntil);
-    expect(summary(opened)).toEqual({ kind: "download", path: "/attached.pdf", afterChallenge: true });
+    expect(summary(opened)).toEqual({ kind: "download", path: "/attached.pdf" });
   }, LIMIT);
 
   it("returns the requested URL for an attachment", async () => {
     const opened = await open("/attached.pdf", "networkidle");
-    expect(summary(opened)).toEqual({ kind: "download", path: "/attached.pdf", afterChallenge: false });
+    expect(summary(opened)).toEqual({ kind: "download", path: "/attached.pdf" });
   }, LIMIT);
 
   it("times out when the check clears but the next page never reaches networkidle", async () => {

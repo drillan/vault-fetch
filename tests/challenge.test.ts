@@ -43,8 +43,8 @@ describe("detectChallenge: bot-check pages", () => {
     expect(detectChallenge(html)).toBe("akamai");
   });
 
-  it("detects a JavaScript script with an explicit type", () => {
-    const html = page("", `<script type="module">window._cf_chl_opt = {};</script>`);
+  it.each(["", "text/javascript", "module", "MODULE"])('reads a script with type="%s"', (type) => {
+    const html = page("", `<script type="${type}">window._cf_chl_opt = {};</script>`);
     expect(detectChallenge(html)).toBe("cloudflare");
   });
 });
@@ -97,8 +97,8 @@ describe("detectChallenge: ordinary pages", () => {
     expect(detectChallenge(html)).toBeNull();
   });
 
-  it("does not treat a non-JavaScript script as a marker source", () => {
-    const html = page("", `<script type="text/template">window._cf_chl_opt = {};</script>`);
+  it.each(["text/template", "application/json"])("does not read a script of type %s", (type) => {
+    const html = page("", `<script type="${type}">window._cf_chl_opt = {};</script>`);
     expect(detectChallenge(html)).toBeNull();
   });
 });
