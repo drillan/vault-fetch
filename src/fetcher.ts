@@ -147,6 +147,28 @@ async function readPage(
   return { kind: "html", html, fullHtml, url, finalUrl };
 }
 
+async function fetchWith(
+  browser: Browser,
+  engine: BrowserEngine,
+  url: string,
+  config: ResolvedConfig,
+  sessionsDir: string,
+): Promise<FetchResult> {
+  const { context, page } = await preparePage(browser, url, config, sessionsDir).catch(
+    (error: unknown) => {
+      throw new EngineError(errorText(error), { cause: error });
+    },
+  );
+  const timeoutMs = config.timeout * 1000;
+  const opened = await openPage(page, url, { waitUntil: config.waitUntil, timeoutMs });
+  const result =
+    opened.kind === "download"
+      ? await downloadPdf(context, url, opened.url, timeoutMs)
+      : await readPage(context, page, url, opened, engine, config);
+  await context.close();
+  return result;
+}
+
 export async function fetchPage(
   url: string,
   config: ResolvedConfig,
@@ -162,21 +184,16 @@ export async function fetchPage(
     loadResources,
   });
 
+  let result: FetchResult;
   try {
-    const { context, page } = await preparePage(launched.browser, url, config, sessionsDir).catch(
-      (error: unknown) => {
-        throw new EngineError(errorText(error), { cause: error });
-      },
-    );
-    const timeoutMs = config.timeout * 1000;
-    const opened = await openPage(page, url, { waitUntil: config.waitUntil, timeoutMs });
-    const result =
-      opened.kind === "download"
-        ? await downloadPdf(context, url, opened.url, timeoutMs)
-        : await readPage(context, page, url, opened, engine, config);
-    await context.close();
-    return result;
-  } finally {
-    await launched.close();
+    result = await fetchWith(launched.browser, engine, url, config, sessionsDir);
+  } catch (error) {
+    // A `finally` would let a failing close() replace the error that says what went wrong.
+    await launched.close().catch((closeError: unknown) => {
+      console.error(`Error: failed to close the browser: ${errorText(closeError)}`);
+    });
+    throw error;
   }
+  await launched.close();
+  return result;
 }

@@ -81,7 +81,7 @@ describe("openPage", () => {
 
   it("removes its listeners", async () => {
     const emitter = page as unknown as EventEmitter;
-    const count = (): number[] => ["response", "download"].map((name) => emitter.listenerCount(name));
+    const count = (): number[] => ["response", "framenavigated", "download"].map((name) => emitter.listenerCount(name));
     const before = count();
     await open("/article", "load");
     expect(count()).toEqual(before);
@@ -133,22 +133,69 @@ describe("openPage", () => {
     expect(new URL(page.url()).pathname).toBe("/article");
   }, LIMIT);
 
-  describe("when the first body cannot be read", () => {
-    beforeEach(() => {
-      page.on("response", (response) => {
-        response.text = () => Promise.reject(new Error("evicted"));
-      });
-    });
-
-    it("does not matter for a page that stays", async () => {
-      const opened = await open("/article", "networkidle");
-      expect(summary(opened)).toMatchObject({ path: "/article", afterChallenge: false });
+  describe.each(["networkidle", "domcontentloaded"] as const)("ordinary pages that move at once (%s)", (waitUntil) => {
+    it("shows the article a 200 page moves to by script", async () => {
+      const opened = await open("/now200", waitUntil);
+      expect(summary(opened)).toEqual({ kind: "page", path: "/now200", status: 200, afterChallenge: false });
+      await page.waitForURL("**/article");
+      expect(await page.content()).toContain("<p>article</p>");
     }, LIMIT);
 
-    it("fails when the page has moved on", async () => {
-      const error = await rejection(open("/self-move200", "networkidle"));
+    it("keeps the 403 of a page that moves by script", async () => {
+      const opened = await open("/now403", waitUntil);
+      expect(summary(opened)).toEqual({ kind: "page", path: "/now403", status: 403, afterChallenge: false });
+    }, LIMIT);
+
+    it("accepts a meta refresh", async () => {
+      const opened = await open("/refresh0", waitUntil);
+      expect(summary(opened)).toEqual({ kind: "page", path: "/refresh0", status: 200, afterChallenge: false });
+    }, LIMIT);
+
+    it("does not wait for the body of a large page that moved", async () => {
+      const started = Date.now();
+      const opened = await open("/big-move", waitUntil);
+      expect(summary(opened)).toEqual({ kind: "page", path: "/big-move", status: 200, afterChallenge: false });
+      expect(Date.now() - started).toBeLessThan(8_000);
+    }, LIMIT);
+
+    it("fails when an unreadable first page led to an error page", async () => {
+      const error = await rejection(open("/now-missing", waitUntil));
       expect(error.name).toBe("Error");
-      expect(error.message).toContain("evicted");
+      expect(error.message).toContain("moved on, and its first page could not be read");
+    }, LIMIT);
+  });
+
+  it.each([
+    ["/check403-marker-gone-article", "domcontentloaded"],
+    ["/check403-marker-gone-article", "networkidle"],
+    ["/check403-marker-gone-early", "domcontentloaded"],
+    ["/check403-marker-gone-early", "networkidle"],
+  ] as const)("waits for the next page after the marker vanishes (%s, %s)", async (path, waitUntil) => {
+    const opened = await open(path, waitUntil);
+    expect(summary(opened)).toEqual({ kind: "page", path: "/article", status: 200, afterChallenge: true });
+  }, LIMIT);
+
+  it.each([
+    ["/check-in-place", 200],
+    ["/check403-in-place", 403],
+  ] as const)("does not accept a check replaced in place (%s)", async (path, status) => {
+    const error = await rejection(open(path, "domcontentloaded", 2_500));
+    expect(error).toBeInstanceOf(ChallengeError);
+    expect(error).toMatchObject({ kind: "js-verify", status });
+  }, LIMIT);
+
+  describe.each(["networkidle", "domcontentloaded"] as const)("downloads near a check (%s)", (waitUntil) => {
+    it.each([
+      ["/check-auto-zip", "/auto-zip"],
+      ["/check-auto-pdf", "/auto-pdf"],
+    ])("returns the page behind the check when that page starts a download (%s)", async (path, shown) => {
+      const opened = await open(path, waitUntil);
+      expect(summary(opened)).toEqual({ kind: "page", path: shown, status: 200, afterChallenge: true });
+    }, LIMIT);
+
+    it("returns the download a check starts at once", async () => {
+      const opened = await open("/check403-now-attached", waitUntil, 3_000);
+      expect(summary(opened)).toEqual({ kind: "download", path: "/attached.pdf", afterChallenge: true });
     }, LIMIT);
   });
 
@@ -166,7 +213,7 @@ describe("openPage", () => {
   }, LIMIT);
 
   it("times out when the check clears but the next page never reaches networkidle", async () => {
-    const error = await rejection(open("/check-chatty", "networkidle", 3_000));
+    const error = await rejection(open("/check403-chatty", "networkidle", 3_000));
     expect(error.name).toBe("TimeoutError");
   }, LIMIT);
 

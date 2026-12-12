@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, it, expect, vi } from "vitest";
+import { cloakbrowser } from "../src/engines/cloakbrowser.js";
 import { EngineError, HttpStatusError, SelectorError } from "../src/errors.js";
 import {
   InvalidPdfDataError,
@@ -133,6 +134,7 @@ describe("fetchPage", () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.restoreAllMocks();
     rmSync(sessionsDir, { recursive: true, force: true });
   });
 
@@ -231,6 +233,41 @@ describe("fetchPage", () => {
     expect(result.finalUrl).toBe(server.base + finalPath);
     expect(result.pdfBuffer.equals(PDF_BYTES)).toBe(true);
   }, LIMIT);
+
+  describe("when closing the browser fails", () => {
+    let printed: string[];
+
+    beforeEach(() => {
+      const launch = cloakbrowser.launch.bind(cloakbrowser);
+      vi.spyOn(cloakbrowser, "launch").mockImplementation(async (options) => {
+        const launched = await launch(options);
+        return {
+          browser: launched.browser,
+          close: async () => {
+            await launched.close();
+            throw new Error("close failed");
+          },
+        };
+      });
+      printed = [];
+      vi.spyOn(console, "error").mockImplementation((message: unknown) => {
+        printed.push(String(message));
+      });
+    });
+
+    it("throws the fetch error and prints the close failure", async () => {
+      const error = await rejection(fetchPage(`${server.base}/missing`, config(), sessionsDir));
+      expect(error).toBeInstanceOf(HttpStatusError);
+      expect(error.message).toBe(`HTTP 404 received from ${server.base}/missing`);
+      expect(printed.join("\n")).toContain("close failed");
+    }, LIMIT);
+
+    it("throws the close failure when the fetch succeeded", async () => {
+      const error = await rejection(fetchPage(`${server.base}/article`, config(), sessionsDir));
+      expect(error.message).toBe("close failed");
+      expect(printed).toEqual([]);
+    }, LIMIT);
+  });
 
   it("returns the page a check leads to", async () => {
     const result = await fetchPage(`${server.base}/check403-article`, config(), sessionsDir);

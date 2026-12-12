@@ -1,5 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
-import type { Download, Page, Response } from "playwright-core";
+import type { Download, Frame, Page, Response } from "playwright-core";
 import { detectChallenge } from "./challenge.js";
 import type { ChallengeKind } from "./challenge.js";
 import { ChallengeError, errorText } from "./errors.js";
@@ -20,17 +20,29 @@ export interface OpenOptions {
 
 type BodyRead = { ok: true; text: string } | { ok: false; error: unknown };
 
+/** A response to a main-frame navigation, which may or may not end up on screen. */
+interface Navigation {
+  response: Response;
+  /** Null when no check can be in it: not HTML, or not the first page. */
+  body: Promise<BodyRead> | null;
+}
+
+/** A check, and the document it was in. */
+interface SeenCheck {
+  kind: ChallengeKind;
+  document: Navigation | null;
+}
+
 interface Visit {
   page: Page;
   url: string;
   waitUntil: WaitUntilOption;
   /** Milliseconds until the time limit, 0 once it has passed, Infinity without a limit. */
   remaining(): number;
-  /** First and latest non-redirect responses to navigations of the main frame. */
-  first: Response | null;
-  latest: Response | null;
-  /** Null unless the first response is HTML. */
-  firstBody: Promise<BodyRead> | null;
+  pending: Navigation[];
+  /** First and latest documents shown in the main frame. */
+  first: Navigation | null;
+  latest: Navigation | null;
   download: Download | null;
 }
 
@@ -50,12 +62,28 @@ export function isNavigatingError(error: unknown): boolean {
   return /page is navigating|Execution context was destroyed/.test(errorText(error));
 }
 
-function isHtml(response: Response): boolean {
-  return /text\/html|application\/xhtml\+xml/i.test(response.headers()["content-type"] ?? "");
+function contentType(response: Response): string {
+  return response.headers()["content-type"] ?? "";
 }
 
-export function isPdfContentType(contentType: string): boolean {
-  return contentType.toLowerCase().includes("application/pdf");
+function isHtml(response: Response): boolean {
+  return /text\/html|application\/xhtml\+xml/i.test(contentType(response));
+}
+
+export function isPdfContentType(type: string): boolean {
+  return type.toLowerCase().includes("application/pdf");
+}
+
+function isError(response: Response): boolean {
+  return response.status() >= 400;
+}
+
+function isRedirect(response: Response): boolean {
+  return response.status() >= 300 && response.status() < 400;
+}
+
+function withoutHash(url: string): string {
+  return url.split("#", 1)[0];
 }
 
 /** Resolves with null when `work` takes longer than `limitMs`. */
@@ -79,97 +107,136 @@ function readBody(response: Response): Promise<BodyRead> {
   );
 }
 
+// A response alone does not mean the page changed: downloads answer navigations
+// too, but stay off screen. framenavigated alone does not either, as it also
+// fires for pushState and hash changes. All engines send the response first.
 function watch(visit: Visit): () => void {
   const onResponse = (response: Response): void => {
     const request = response.request();
     if (!request.isNavigationRequest() || request.frame() !== visit.page.mainFrame()) return;
-    if (response.status() >= 300 && response.status() < 400) return;
-    visit.latest = response;
-    if (visit.first !== null) return;
-    visit.first = response;
-    if (isHtml(response)) visit.firstBody = readBody(response);
+    const mayBeRead = visit.first === null && isHtml(response) && !isRedirect(response);
+    visit.pending.push({ response, body: mayBeRead ? readBody(response) : null });
+  };
+  const onNavigated = (frame: Frame): void => {
+    if (frame !== visit.page.mainFrame()) return;
+    const url = withoutHash(frame.url());
+    const shown = visit.pending
+      .filter(({ response }) => withoutHash(response.url()) === url)
+      .at(-1);
+    if (shown === undefined) return;
+    visit.pending = [];
+    visit.first ??= shown;
+    visit.latest = shown;
   };
   const onDownload = (download: Download): void => {
     visit.download = download;
   };
   visit.page.on("response", onResponse);
+  visit.page.on("framenavigated", onNavigated);
   visit.page.on("download", onDownload);
   return () => {
     visit.page.off("response", onResponse);
+    visit.page.off("framenavigated", onNavigated);
     visit.page.off("download", onDownload);
   };
 }
 
-/** Returns null when the page is navigating or does not answer within `limitMs`. */
-async function readHtml(page: Page, limitMs: number): Promise<string | null> {
+/** Looks at the page on screen once. Returns null when it shows no check. */
+async function look(visit: Visit, limitMs: number): Promise<SeenCheck | null | "unreadable"> {
+  const document = visit.latest;
+  let html: string | null;
   try {
-    return await within(page.content(), limitMs);
+    html = await within(visit.page.content(), limitMs);
   } catch (error) {
-    if (isNavigatingError(error)) return null;
+    if (isNavigatingError(error)) return "unreadable";
     throw error;
   }
+  if (html === null) return "unreadable";
+  const kind = detectChallenge(html);
+  if (kind === null) return null;
+  // The page moved during the read, so it is unknown which document held the check.
+  return visit.latest === document ? { kind, document } : "unreadable";
 }
 
-/** Reads the shown page until it can be read, and returns the check it shows, if any. */
-async function readShownCheck(visit: Visit, firstLimitMs: number): Promise<ChallengeKind | null> {
-  let html = await readHtml(visit.page, firstLimitMs);
-  while (html === null) {
+async function lookUntilReadable(visit: Visit, firstLimitMs: number): Promise<SeenCheck | null> {
+  let seen = await look(visit, firstLimitMs);
+  while (seen === "unreadable") {
     if (visit.remaining() <= 0) {
       throw timeoutError(`Timed out while reading the page at ${visit.url}`);
     }
     await delay(Math.min(POLL_INTERVAL_MS, visit.remaining()));
-    html = await readHtml(visit.page, visit.remaining());
+    seen = await look(visit, visit.remaining());
   }
-  return detectChallenge(html);
+  return seen;
+}
+
+function challengeError(visit: Visit, check: SeenCheck): ChallengeError {
+  return new ChallengeError(visit.url, check.kind, check.document?.response.status() ?? null);
+}
+
+/** The download the check led to. Later pages can start downloads of their own. */
+function downloadFromCheck(visit: Visit, check: SeenCheck): OpenedPage | null {
+  if (visit.download === null || visit.latest !== check.document) return null;
+  return { kind: "download", url: visit.download.url(), afterChallenge: true };
 }
 
 /** goto timed out: one look at the page tells a check that never goes idle from a slow page. */
-async function throwAfterGotoTimeout(visit: Visit, gotoError: unknown): Promise<never> {
-  let html: string | null;
+async function afterGotoTimeout(visit: Visit, gotoError: unknown): Promise<OpenedPage> {
+  let seen: SeenCheck | null | "unreadable";
   try {
-    html = await within(visit.page.content(), READ_LIMIT_MS);
+    seen = await look(visit, READ_LIMIT_MS);
   } catch {
     // The caller needs the reason the page did not open, not why it could not be inspected.
     throw gotoError;
   }
-  const kind = html === null ? null : detectChallenge(html);
-  if (kind === null) throw gotoError;
-  throw challengeError(visit, kind);
+  if (seen === null || seen === "unreadable") throw gotoError;
+  const download = downloadFromCheck(visit, seen);
+  if (download !== null) return download;
+  throw challengeError(visit, seen);
 }
 
-function challengeError(visit: Visit, kind: ChallengeKind): ChallengeError {
-  return new ChallengeError(visit.url, kind, visit.latest?.status() ?? null);
-}
+/**
+ * With no check on screen, returns the one the first page held, if any. Its body is
+ * consulted only when that changes the outcome, because browsers drop the body
+ * of a page that moves on at once, and many ordinary pages do.
+ */
+async function checkInFirstPage(visit: Visit): Promise<SeenCheck | null> {
+  const { first, latest } = visit;
+  if (first === null || latest === null || first.body === null) return null;
+  const leadsElsewhere =
+    latest !== first &&
+    (isError(latest.response) || isPdfContentType(contentType(latest.response)));
+  if (!isError(first.response) && !leadsElsewhere) return null;
 
-/** Tells a check that cleared while goto was waiting from an ordinary page that moved by itself. */
-async function startedWithCheck(visit: Visit): Promise<boolean> {
-  if (visit.latest === visit.first || visit.firstBody === null) return false;
-  const body = await within(visit.firstBody, Math.max(visit.remaining(), READ_LIMIT_MS));
-  if (body === null) {
-    throw timeoutError(`Timed out while reading the first page at ${visit.url}`);
+  const body = await within(first.body, READ_LIMIT_MS);
+  if (body?.ok) {
+    const kind = detectChallenge(body.text);
+    return kind === null ? null : { kind, document: first };
   }
-  if (!body.ok) {
-    throw new Error(
-      `The page at ${visit.url} moved on, and its first page could not be read: ${errorText(body.error)}`,
-      { cause: body.error },
-    );
-  }
-  return detectChallenge(body.text) !== null;
+  // Without the body it stays what the server said it is: an HTTP error.
+  if (isError(first.response)) return null;
+  const reason = body === null ? "no answer from the browser" : errorText(body.error);
+  throw new Error(
+    `The page at ${visit.url} moved on, and its first page could not be read: ${reason}`,
+    { cause: body?.error },
+  );
 }
 
-/** Waits until no check is shown. Returns the download if the check leads to one. */
-async function waitUntilCleared(visit: Visit, shown: ChallengeKind): Promise<Download | null> {
-  let kind = shown;
+/**
+ * Waits until a new document without a check is shown, or a download starts.
+ * Vanished markers alone are not enough: the check may be about to move on,
+ * and what is on screen until then is not the article.
+ */
+async function waitUntilPassed(visit: Visit, seen: SeenCheck): Promise<OpenedPage | null> {
+  let check = seen;
   for (;;) {
     await delay(Math.min(POLL_INTERVAL_MS, visit.remaining()));
-    // Looked at before the page: a check that leads to a download stays on screen.
-    if (visit.download !== null) return visit.download;
-    if (visit.remaining() <= 0) throw challengeError(visit, kind);
-    const html = await readHtml(visit.page, visit.remaining());
-    if (html === null) continue;
-    const current = detectChallenge(html);
-    if (current === null) return null;
-    kind = current;
+    const download = downloadFromCheck(visit, check);
+    if (download !== null) return download;
+    if (visit.remaining() <= 0) throw challengeError(visit, check);
+    const now = await look(visit, visit.remaining());
+    if (now === null && visit.latest !== check.document) return null;
+    if (now !== null && now !== "unreadable") check = now;
   }
 }
 
@@ -187,21 +254,19 @@ async function waitForLoad(visit: Visit): Promise<void> {
 }
 
 /** Follows a check, and any further check it leads to, to the page or file behind it. */
-async function passCheck(visit: Visit, shown: ChallengeKind | null): Promise<OpenedPage> {
-  let kind = shown;
-  for (;;) {
-    if (kind !== null) {
-      const download = await waitUntilCleared(visit, kind);
-      if (download !== null) {
-        return { kind: "download", url: download.url(), afterChallenge: true };
-      }
+async function passCheck(visit: Visit, seen: SeenCheck): Promise<OpenedPage> {
+  let check: SeenCheck | null = seen;
+  while (check !== null) {
+    // A check found in the first page may have been passed while goto was waiting.
+    if (visit.latest === check.document) {
+      const download = await waitUntilPassed(visit, check);
+      if (download !== null) return download;
     }
     await waitForLoad(visit);
-    kind = await readShownCheck(visit, visit.remaining());
-    if (kind !== null) continue;
-    if (visit.latest === null) throw new Error(`No response received from ${visit.url}`);
-    return { kind: "page", response: visit.latest, afterChallenge: true };
+    check = await lookUntilReadable(visit, visit.remaining());
   }
+  if (visit.latest === null) throw new Error(`No response received from ${visit.url}`);
+  return { kind: "page", response: visit.latest.response, afterChallenge: true };
 }
 
 async function open(visit: Visit, timeoutMs: number): Promise<OpenedPage> {
@@ -213,19 +278,19 @@ async function open(visit: Visit, timeoutMs: number): Promise<OpenedPage> {
     if (errorText(error).includes("Download is starting")) {
       return { kind: "download", url: visit.url, afterChallenge: false };
     }
-    if (isTimeoutError(error)) return throwAfterGotoTimeout(visit, error);
+    if (isTimeoutError(error)) return afterGotoTimeout(visit, error);
     throw error;
   }
   if (response === null) throw new Error(`No response received from ${visit.url}`);
 
   const asOpened: OpenedPage = { kind: "page", response, afterChallenge: false };
-  if (isPdfContentType(response.headers()["content-type"] ?? "")) return asOpened;
+  if (isPdfContentType(contentType(response))) return asOpened;
 
   // An ordinary page that finished loading just before the limit must not fail
   // for lack of time to look at it, hence the minimum.
-  const shown = await readShownCheck(visit, Math.max(visit.remaining(), READ_LIMIT_MS));
-  if (shown === null && !(await startedWithCheck(visit))) return asOpened;
-  return passCheck(visit, shown);
+  const shown = await lookUntilReadable(visit, Math.max(visit.remaining(), READ_LIMIT_MS));
+  const check = shown ?? (await checkInFirstPage(visit));
+  return check === null ? asOpened : passCheck(visit, check);
 }
 
 export async function openPage(page: Page, url: string, options: OpenOptions): Promise<OpenedPage> {
@@ -235,9 +300,9 @@ export async function openPage(page: Page, url: string, options: OpenOptions): P
     url,
     waitUntil: options.waitUntil,
     remaining: () => Math.max(0, deadline - Date.now()),
+    pending: [],
     first: null,
     latest: null,
-    firstBody: null,
     download: null,
   };
   const unwatch = watch(visit);

@@ -15,20 +15,22 @@ interface CheckOptions {
   to?: string;
   afterMs?: number;
   chatty?: boolean;
+  /** Extra script, e.g. one that removes the marker. */
+  script?: string;
 }
 
 /** A js-verify page that moves to `to` after `afterMs`, or never clears. */
-export function checkHtml({ to, afterMs = 500, chatty = false }: CheckOptions = {}): string {
+export function checkHtml({ to, afterMs = 500, chatty = false, script = "" }: CheckOptions = {}): string {
   const move = to === undefined ? "" : `setTimeout(() => { location.href = "${to}"; }, ${afterMs});`;
   return (
     "<!DOCTYPE html><html><head></head><body>" +
     "<noscript>This site requires JavaScript to verify your browser.</noscript>" +
-    `<script>const verify = "/__verify"; ${move} ${chatty ? CHATTER : ""}</script></body></html>`
+    `<script>const verify = "/__verify"; ${move} ${chatty ? CHATTER : ""} ${script}</script></body></html>`
   );
 }
 
-export function plainHtml(text: string, script = ""): string {
-  return `<!DOCTYPE html><html><head><title>${text}</title></head><body><p>${text}</p><script>${script}</script></body></html>`;
+export function plainHtml(text: string, script = "", padding = ""): string {
+  return `<!DOCTYPE html><html><head><title>${text}</title></head><body><p>${text}</p><script>${script}</script>${padding}</body></html>`;
 }
 
 export function sendHtml(res: ServerResponse, html: string, status = 200): void {
@@ -46,6 +48,11 @@ function sendPdf(res: ServerResponse, disposition: "inline" | "attachment"): voi
 
 const moveTo = (to: string, afterMs: number): string =>
   `setTimeout(() => { location.href = "${to}"; }, ${afterMs});`;
+
+const moveNow = (to: string): string => `location.href = "${to}";`;
+const dropMarkerAfter = (ms: number): string =>
+  `setTimeout(() => { document.querySelector("noscript").remove(); }, ${ms});`;
+const FIVE_MB = `<p>${"x".repeat(5_000_000)}</p>`;
 
 const handle: RequestListener = (req, res) => {
   const path = new URL(req.url ?? "/", "http://localhost").pathname;
@@ -65,12 +72,35 @@ const handle: RequestListener = (req, res) => {
     case "/fast-attached": sendHtml(res, checkHtml({ to: "/attached.pdf", afterMs: 100 })); return;
     case "/check-inline": sendHtml(res, checkHtml({ to: "/inline.pdf" })); return;
     case "/check-attached": sendHtml(res, checkHtml({ to: "/attached.pdf" })); return;
-    case "/check-chatty": sendHtml(res, checkHtml({ to: "/chatty" })); return;
+    case "/check403-chatty": sendHtml(res, checkHtml({ to: "/chatty" }), 403); return;
     case "/check-check-article": sendHtml(res, checkHtml({ to: "/check403-article" })); return;
     case "/check-forever": sendHtml(res, checkHtml()); return;
     case "/check-forever-chatty": sendHtml(res, checkHtml({ chatty: true })); return;
     case "/self-move200": sendHtml(res, plainHtml("first", moveTo("/article", 100))); return;
     case "/self-move403": sendHtml(res, plainHtml("first", moveTo("/article", 100)), 403); return;
+    case "/now200": sendHtml(res, plainHtml("first", moveNow("/article"))); return;
+    case "/now403": sendHtml(res, plainHtml("first", moveNow("/article")), 403); return;
+    case "/now-missing": sendHtml(res, plainHtml("first", moveNow("/missing"))); return;
+    case "/refresh0":
+      sendHtml(res, '<html><head><meta http-equiv="refresh" content="0;url=/article"></head><body>first</body></html>');
+      return;
+    case "/big-move": sendHtml(res, plainHtml("first", moveTo("/article", 100), FIVE_MB)); return;
+    case "/check403-marker-gone-article":
+      sendHtml(res, checkHtml({ to: "/article", afterMs: 2_000, script: dropMarkerAfter(600) }), 403);
+      return;
+    case "/check403-marker-gone-early":
+      sendHtml(res, checkHtml({ to: "/article", afterMs: 2_000, script: dropMarkerAfter(50) }), 403);
+      return;
+    case "/check-in-place": sendHtml(res, checkHtml({ script: dropMarkerAfter(600) })); return;
+    case "/check403-in-place": sendHtml(res, checkHtml({ script: dropMarkerAfter(600) }), 403); return;
+    case "/auto-zip": sendHtml(res, plainHtml("auto", moveTo("/file.zip", 50))); return;
+    case "/auto-pdf": sendHtml(res, plainHtml("auto", moveTo("/attached.pdf", 50))); return;
+    case "/check-auto-zip": sendHtml(res, checkHtml({ to: "/auto-zip" }), 403); return;
+    case "/check-auto-pdf": sendHtml(res, checkHtml({ to: "/auto-pdf" }), 403); return;
+    case "/check403-now-attached":
+      sendHtml(res, checkHtml({ script: moveNow("/attached.pdf") }), 403);
+      return;
+    case "/file.zip": res.writeHead(200, { "content-type": "application/zip" }); res.end("PK"); return;
     default: sendHtml(res, plainHtml("unknown route"), 404);
   }
 };

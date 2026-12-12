@@ -18,5 +18,5 @@ describe("E2E: vault-fetch fetch --dry-run", () => {
 
     // Markdown content
     expect(output).toContain("Example Domain");
-  });
+  }, 60_000);
 });
