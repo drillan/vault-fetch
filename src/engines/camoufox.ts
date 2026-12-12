@@ -1,4 +1,5 @@
 import process from "node:process";
+import type { Browser } from "playwright-core";
 import { EngineError, errorText } from "../errors.js";
 import type { BrowserEngine, LaunchOptions, LaunchedBrowser } from "./types.js";
 
@@ -57,14 +58,38 @@ async function loadPackage(load: () => Promise<CamoufoxPackage>): Promise<Camouf
   }
 }
 
-// Camoufox() downloads a missing browser by itself. Unpacked it takes 2.4 GB,
-// which must not happen in the middle of a fetch.
-function requireBrowser(camoufoxPackage: CamoufoxPackage): void {
+function installedBrowser(camoufoxPackage: CamoufoxPackage): string {
   try {
-    camoufoxPackage.installedVerStr();
+    return camoufoxPackage.installedVerStr();
   } catch (error) {
     throw new EngineError(
       `Camoufox's browser is not ready. Run \`camoufox fetch\` to install it: ${errorText(error)}`,
+      { cause: error },
+    );
+  }
+}
+
+async function startBrowser(
+  camoufoxPackage: CamoufoxPackage,
+  headless: boolean,
+  os: string,
+): Promise<Browser> {
+  const version = installedBrowser(camoufoxPackage);
+  try {
+    return await camoufoxPackage.Camoufox({
+      headless,
+      os,
+      // The bundled uBlock Origin changes pages, which the other engines do not.
+      exclude_addons: ["UBO"],
+      // Left to choose by itself, Camoufox() downloads a browser (2.4 GB unpacked)
+      // when none is installed or the installed one is unsupported. It never
+      // downloads one that is named.
+      browser: version,
+    });
+  } catch (error) {
+    throw new EngineError(
+      `Failed to launch Camoufox ${version}: ${errorText(error)}\n` +
+        "If its browser is incomplete or unsupported, run `camoufox fetch`",
       { cause: error },
     );
   }
@@ -82,13 +107,7 @@ export function createCamoufox(
       const os = osName(host.platform);
       requireNode(host.versions.node);
       const camoufoxPackage = await loadPackage(load);
-      requireBrowser(camoufoxPackage);
-      const browser = await camoufoxPackage.Camoufox({
-        headless: options.headless,
-        os,
-        // The bundled uBlock Origin changes pages, which the other engines do not.
-        exclude_addons: ["UBO"],
-      });
+      const browser = await startBrowser(camoufoxPackage, options.headless, os);
       return { browser, close: () => browser.close() };
     },
   };

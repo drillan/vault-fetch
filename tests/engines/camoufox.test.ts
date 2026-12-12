@@ -1,7 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCamoufox } from "../../src/engines/camoufox.js";
 import { getEngine } from "../../src/engines/index.js";
@@ -42,13 +45,15 @@ describe("camoufox engine", () => {
   ])("on %s launches as %s without the bundled ad blocker", async (platform, os) => {
     const { Camoufox, load } = fakePackage();
     await createCamoufox(load, { ...LINUX, platform }).launch(HEADLESS);
-    expect(Camoufox.mock.calls).toEqual([[{ headless: true, os, exclude_addons: ["UBO"] }]]);
+    expect(Camoufox.mock.calls).toEqual([
+      [{ headless: true, os, exclude_addons: ["UBO"], browser: "158.0.1-beta.41" }],
+    ]);
   });
 
   it("shows a window when asked to", async () => {
     const { Camoufox, load } = fakePackage();
     await createCamoufox(load, LINUX).launch({ headless: false, loadResources: true });
-    expect(Camoufox).toHaveBeenCalledWith({ headless: false, os: "linux", exclude_addons: ["UBO"] });
+    expect(Camoufox).toHaveBeenCalledWith(expect.objectContaining({ headless: false }));
   });
 
   it("refuses an OS Camoufox has no browser for, without loading the package", async () => {
@@ -72,6 +77,19 @@ describe("camoufox engine", () => {
     expect(launched.browser).toBe(browser);
   });
 
+  it("suggests to install the version that package.json declares", async () => {
+    const { peerDependencies, devDependencies } = JSON.parse(
+      readFileSync(join(REPO, "package.json"), "utf-8"),
+    ) as Record<"peerDependencies" | "devDependencies", { camoufox: string }>;
+    const missing = Object.assign(new Error("Cannot find package 'camoufox' imported from /dist/cli.js"), {
+      code: "ERR_MODULE_NOT_FOUND",
+    });
+    const error = await launchError(() => Promise.reject(missing));
+    const hinted = /npm install -g camoufox@([\w.-]+)/.exec(error.message)?.[1];
+    expect(hinted).toBe(peerDependencies.camoufox);
+    expect(hinted).toBe(devDependencies.camoufox);
+  });
+
   it("keeps the cause of any other failure to load the package", async () => {
     const original = new Error("broken binding");
     const error = await launchError(() => Promise.reject(original));
@@ -91,6 +109,16 @@ describe("camoufox engine", () => {
     expect(Camoufox).not.toHaveBeenCalled();
   });
 
+  it("suggests to install the browser when the installed one does not start", async () => {
+    const { Camoufox, load } = fakePackage();
+    const original = new Error("executable is gone");
+    Camoufox.mockRejectedValue(original);
+    const error = await launchError(load);
+    expect(error.message).toContain("executable is gone");
+    expect(error.message).toContain("camoufox fetch");
+    expect(error.cause).toBe(original);
+  });
+
   it("closes the browser on close() and propagates a failure to do so", async () => {
     const { browser, load } = fakePackage();
     const launched = await createCamoufox(load, LINUX).launch(HEADLESS);
@@ -100,6 +128,16 @@ describe("camoufox engine", () => {
     await expect(launched.close()).rejects.toThrow("close failed");
   });
 });
+
+function nodeIsTooOld(): boolean {
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  return major < 22 || (major === 22 && minor < 15);
+}
+
+/** vault-fetch runs on older Node.js than Camoufox does, and there the version check comes first. */
+function expectCamoufoxError(stderr: string, expected: string): void {
+  expect(stderr).toContain(nodeIsTooOld() ? "needs Node.js 22.15" : expected);
+}
 
 // Node's own resolution errors matter here, so the built CLI runs from a copy
 // whose node_modules the test controls.
@@ -128,8 +166,8 @@ describe("the built CLI with and without the camoufox package", () => {
     writeFileSync(join(target, "index.js"), source);
   }
 
-  function run(engine: string[]) {
-    return spawnSync("node", [join(dir, "dist", "cli.js"), "fetch", "http://127.0.0.1:1/", "--dry-run", "--dest", dir, ...engine], {
+  function run(engine: string[], cli = join(dir, "dist", "cli.js"), nodeArgs: string[] = []) {
+    return spawnSync(process.execPath, [...nodeArgs, cli, "fetch", "http://127.0.0.1:1/", "--dry-run", "--dest", dir, ...engine], {
       encoding: "utf-8",
       timeout: 60_000,
       env: {
@@ -144,7 +182,7 @@ describe("the built CLI with and without the camoufox package", () => {
   it("explains how to install the missing package", () => {
     const result = run(["--engine", "camoufox"]);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain("npm install -g camoufox@0.5.9");
+    expectCamoufoxError(result.stderr, "npm install -g camoufox@0.5.9");
     expect(result.stdout).toBe("");
   }, 60_000);
 
@@ -152,7 +190,7 @@ describe("the built CLI with and without the camoufox package", () => {
     installPackage('import "camoufox-dependency";');
     const result = run(["--engine", "camoufox"]);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain("camoufox-dependency");
+    expectCamoufoxError(result.stderr, "camoufox-dependency");
     expect(result.stderr).not.toContain("npm install");
   }, 60_000);
 
@@ -162,12 +200,40 @@ describe("the built CLI with and without the camoufox package", () => {
       `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(marker)}, "");` +
         'export function installedVerStr() { throw new Error("no browser"); }',
     );
-    // Port 1 refuses the connection, so the default engine got as far as opening the page.
-    const byDefault = run([]);
-    expect(byDefault.stderr).toContain("ERR_");
+    // Chromium itself blocks port 1 (net::ERR_UNSAFE_PORT), so the default engine got as far as opening the page.
+    expect(run([]).stderr).toContain("net::ERR_");
     expect(existsSync(marker)).toBe(false);
 
-    expect(run(["--engine", "camoufox"]).stderr).toContain("camoufox fetch");
-    expect(existsSync(marker)).toBe(true);
+    expectCamoufoxError(run(["--engine", "camoufox"]).stderr, "camoufox fetch");
+    expect(existsSync(marker)).toBe(!nodeIsTooOld());
+  }, 60_000);
+
+  // Real package, fake cache: a build the user pinned, which the package counts as
+  // installed but too old, made Camoufox() download another one.
+  it("downloads nothing when the pinned browser is unsupported", () => {
+    const cache = join(dir, "cache", "camoufox");
+    const build = join("browsers", "official", "134.0.2-alpha.0");
+    mkdirSync(join(cache, build), { recursive: true });
+    // Without this file the package deletes the cache as data of an old release.
+    writeFileSync(join(cache, ".0.5_FLAG"), "");
+    writeFileSync(join(cache, "config.json"), JSON.stringify({ pinned: "134.0.2-alpha.0", active_version: build }));
+    writeFileSync(join(cache, build, "version.json"), '{"version":"134.0.2","build":"alpha.0","interface":1}');
+
+    const attempts = join(dir, "attempts");
+    const blocker = join(dir, "block-network.mjs");
+    writeFileSync(
+      blocker,
+      `import { appendFileSync } from "node:fs";
+      globalThis.fetch = async (url) => {
+        appendFileSync(${JSON.stringify(attempts)}, String(url) + "\\n");
+        throw new Error("network blocked");
+      };`,
+    );
+    const result = run(["--engine", "camoufox"], join(REPO, "dist", "cli.js"), ["--import", pathToFileURL(blocker).href]);
+    expect(existsSync(attempts) ? readFileSync(attempts, "utf-8") : "").toBe("");
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe("");
+    expectCamoufoxError(result.stderr, "camoufox fetch");
+    expectCamoufoxError(result.stderr, "134.0.2-alpha.0");
   }, 60_000);
 });
