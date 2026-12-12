@@ -103,7 +103,7 @@ vault-fetch は CloakBrowser 0.6.5 に固定している。0.7.0 以降は起動
 
 | 種類 | 条件 |
 |---|---|
-| `cloudflare` | `script` に `_cf_chl_opt` がある。または `title` が `Just a moment` か `Attention Required! \| Cloudflare` で始まる |
+| `cloudflare` | `script` に `_cf_chl_opt` がある。または `title` が `Just a moment...` と一致するか、`Attention Required! \| Cloudflare` で始まる |
 | `akamai` | `meta` の自動更新先に `bm-verify=` があり、`script` に `provider=interstitial` がある |
 | `js-verify` | `noscript` に `requires JavaScript to verify your browser` があり、`script` に `/__verify` がある（stooq） |
 
