@@ -14,6 +14,8 @@ license: MIT
 compatibility:
   - node
   - cloakbrowser
+  - moli (optional)
+  - camoufox (optional)
 metadata:
   version: 0.5.1
   author: driller
@@ -26,7 +28,7 @@ Web ページをブラウザエンジン（デフォルトは CloakBrowser の�
 ## When to Use
 
 - `WebFetch` ツールが 403 エラーを返す場合
-- Cloudflare などのボット対策が表示される場合（CloakBrowser のステルス Chromium が自動でフィンガープリントを生成して回避）
+- Cloudflare などのボット対策が表示される場合（通過できるとは限らない。失敗したときは「エンジンの選び方」に従う）
 - JavaScript を実行しないとコンテンツが表示されないサイト
 - ユーザーが Web ページを Obsidian Vault に保存したい場合
 - クリーンな記事本文（広告・ナビ除去済み）が必要な場合
@@ -119,20 +121,21 @@ vault-fetch fetch https://example.com/paper.pdf --title "Volatility-managed comm
 | `camoufox` | 可 | 導入済みで、上の 2 つで取得できないとき |
 
 1. 取得に失敗したサイトや、ボット対策のあるサイトでは、先に `vault-fetch history <host>` で過去の結果を確認する。`<host>` は URL ではなくホスト名で、完全一致（`example.com` に `www.example.com` は含まれない）
-2. `ok` の記録があるエンジンがあれば、それを使う。記録がなければデフォルトのまま取得する
+2. `LAST RESULT` が `ok` のエンジンがあれば、それを使う。過去に `ok` があっても、最後の結果が失敗なら選ぶ根拠にしない。該当するエンジンがなければデフォルトのまま取得する
 3. `HTTP 403` か `Bot check (...) did not clear` のエラーになったら、`--engine moli` を 1 回試す
 
    ```bash
    vault-fetch fetch <URL> --engine moli --dry-run --dest /tmp
    ```
 
-4. 各エンジンで試すのは 1 回までとする。どれも失敗したら繰り返さず、結果をユーザーに報告する
+4. `moli` でも取得できず、Camoufox が導入済みなら、`--engine camoufox` を 1 回試す。未導入なら試さない
+5. 各エンジンで試すのは 1 回までとする。どれも失敗したら繰り返さず、結果をユーザーに報告する
 
 実サイトで差を確認できたのは spglobal.com だけ（2026 年 12 月に 1、2 回ずつ試し、CloakBrowser と Camoufox は 403、Moli は成功）。ほかのサイトでも Moli が通るとは限らない。
 
 ### 取得履歴
 
-`fetch` の結果は `--dry-run` でも `~/.config/vault-fetch/history.jsonl` に記録される。ホスト名は残り、URL のパスとクエリ、エラーの文面、プロキシは残らない。アクセスしたサイトの一覧になるため、ユーザーが消したいときはファイルを削除するよう案内する。プロキシに接続できない場合も、そのサイトの `fetch_error` になる。
+`fetch` の結果は `--dry-run` でも `~/.config/vault-fetch/history.jsonl` に記録される。ホスト名は残り、URL のパスとクエリ、エラーの文面、プロキシは残らない。アクセスしたサイトの一覧になるため、ユーザーが消したいときはファイルを削除するよう案内する。プロキシに接続できない場合も、そのサイトの `fetch_error` になる。途中で中断した `fetch` は記録されない。
 
 ## Options
 

@@ -158,7 +158,7 @@ Each `fetch`, including `--dry-run`, adds one line to `~/.config/vault-fetch/his
 
 - **Stored**: time, hostname of the URL you gave, engine, wait condition, result, and where applicable the HTTP status, the length of the Markdown and the type of bot check
 - **Not stored**: URL path and query, error messages, proxy
-- **Not recorded**: `login`, and failures unrelated to the site, such as invalid options, a missing engine or a selector that matches nothing
+- **Not recorded**: `login`, a `fetch` you interrupt (e.g. with Ctrl+C), and failures unrelated to the site, such as invalid options, a missing engine or a selector that matches nothing
 
 Results are `ok`, `http_error`, `challenge` (bot check), `timeout`, `no_content` (no article found) and `fetch_error` (other failures). An unreachable proxy also counts as a `fetch_error` of the site.
 

@@ -8,12 +8,13 @@
 - [Moli](https://github.com/lexmount/moli) engine, using the `moli` command on `PATH`. It cannot show a window, so `login` and `--headed` need another engine
 - [Camoufox](https://github.com/daijro/camoufox) engine, using the optional `camoufox@0.5.9` package (Node.js 22.15 or later). vault-fetch never downloads its browser during a fetch
 - Bot-check detection (Cloudflare, Akamai and the JavaScript check used by stooq.com). `fetch` waits for the check to clear until `--timeout`, and fails instead of saving the check page as an article
-- `history [domain]` command, which shows fetch results per domain and engine. Every `fetch` that reaches a result for the site is recorded in `~/.config/vault-fetch/history.jsonl` (hostname only, no path, query or proxy)
+- `history [domain]` command, which shows fetch results per domain and engine. Every `fetch` that reaches a result for the site is recorded in `~/.config/vault-fetch/history.jsonl` (hostname only, no path, query or proxy). An interrupted `fetch` is not recorded
 
 ### Changed
 
 - Bot checks answered with an HTTP error such as 403 or 503 are now waited for instead of failing at once
-- Invalid timeout values (not a number, or negative) are now rejected
+- Invalid timeout values (not a number, or negative) are now rejected by `fetch` and `login`
+- A `fetch` interrupted by SIGINT, SIGTERM or SIGHUP now closes its browser and ends by that signal instead of exit code 1 or 130
 - If closing the browser also fails after a failed fetch, both errors are shown
 
 ## [0.6.0] - 2026-12-02
