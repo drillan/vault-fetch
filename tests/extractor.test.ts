@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
+import { NoContentError } from "../src/errors.js";
 import { extract, extractMetadata } from "../src/extractor.js";
 
 const fixtureHtml = readFileSync("tests/fixtures/article.html", "utf-8");
@@ -59,6 +60,10 @@ describe("extract", () => {
     expect(() => extract("", "https://example.com")).toThrow(
       "Readability failed to extract content from the page",
     );
+  });
+
+  it("throws NoContentError when Readability cannot parse content", () => {
+    expect(() => extract("", "https://example.com")).toThrow(NoContentError);
   });
 
   it("includes --raw and --selector hints in Readability failure message", () => {

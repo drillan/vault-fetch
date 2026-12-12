@@ -1,10 +1,17 @@
-import { describe, it, expect } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, it, expect, vi } from "vitest";
+import { EngineError, HttpStatusError, SelectorError } from "../src/errors.js";
 import {
   InvalidPdfDataError,
   buildBlockedResourceTypes,
-  isPdfContentType,
+  fetchPage,
   validatePdfBuffer,
 } from "../src/fetcher.js";
+import type { ResolvedConfig } from "../src/types.js";
+import { PDF_BYTES, rejection, sendHtml, plainHtml, startServer } from "./helpers/check-server.js";
+import type { TestServer } from "./helpers/check-server.js";
 
 function captureError(fn: () => void): unknown {
   try {
@@ -68,28 +75,6 @@ describe("buildBlockedResourceTypes", () => {
   });
 });
 
-describe("isPdfContentType", () => {
-  it("returns true for application/pdf", () => {
-    expect(isPdfContentType("application/pdf")).toBe(true);
-  });
-
-  it("returns true for application/pdf with charset", () => {
-    expect(isPdfContentType("application/pdf; charset=utf-8")).toBe(true);
-  });
-
-  it("returns true regardless of case", () => {
-    expect(isPdfContentType("Application/PDF")).toBe(true);
-  });
-
-  it("returns false for text/html", () => {
-    expect(isPdfContentType("text/html")).toBe(false);
-  });
-
-  it("returns false for empty string", () => {
-    expect(isPdfContentType("")).toBe(false);
-  });
-});
-
 describe("validatePdfBuffer", () => {
   it("accepts valid PDF buffer", () => {
     const validPdf = Buffer.from("%PDF-1.4 fake content");
@@ -129,3 +114,128 @@ describe("validatePdfBuffer", () => {
   });
 });
 
+describe("fetchPage", () => {
+  const LIMIT = 60_000;
+  let server: TestServer;
+  let sessionsDir: string;
+
+  beforeAll(async () => {
+    server = await startServer();
+  });
+
+  afterAll(async () => {
+    await server.close();
+  });
+
+  beforeEach(() => {
+    sessionsDir = mkdtempSync(join(tmpdir(), "vault-fetch-sessions-"));
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(sessionsDir, { recursive: true, force: true });
+  });
+
+  function config(overrides: Partial<ResolvedConfig> = {}): ResolvedConfig {
+    return {
+      engine: "cloakbrowser",
+      dest: sessionsDir,
+      tags: [],
+      timeout: 20,
+      waitUntil: "domcontentloaded",
+      headed: false,
+      selector: null,
+      title: null,
+      noSession: false,
+      dryRun: true,
+      blockImages: true,
+      blockFonts: true,
+      blockMedia: true,
+      raw: false,
+      proxy: null,
+      fields: {},
+      ...overrides,
+    };
+  }
+
+  it("throws HttpStatusError for a 404 page", async () => {
+    const url = `${server.base}/missing`;
+    const error = await rejection(fetchPage(url, config(), sessionsDir));
+    expect(error).toBeInstanceOf(HttpStatusError);
+    expect(error).toMatchObject({ status: 404, message: `HTTP 404 received from ${url}` });
+  }, LIMIT);
+
+  it("throws HttpStatusError when an attached PDF cannot be downloaded again", async () => {
+    let requests = 0;
+    const once = await startServer((req, res) => {
+      if (req.url !== "/doc.pdf" || requests++ > 0) {
+        sendHtml(res, plainHtml("gone"), 404);
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/pdf", "content-disposition": "attachment" });
+      res.end(PDF_BYTES);
+    });
+    try {
+      const url = `${once.base}/doc.pdf`;
+      const error = await rejection(fetchPage(url, config(), sessionsDir));
+      expect(error).toBeInstanceOf(HttpStatusError);
+      expect(error).toMatchObject({
+        status: 404,
+        message: `HTTP 404 received when downloading PDF from ${url}`,
+      });
+    } finally {
+      await once.close();
+    }
+  }, LIMIT);
+
+  it("throws SelectorError when no element matches", async () => {
+    const error = await rejection(
+      fetchPage(`${server.base}/article`, config({ selector: ".absent" }), sessionsDir),
+    );
+    expect(error).toBeInstanceOf(SelectorError);
+    expect(error.message).toBe("Selector not found: .absent");
+  }, LIMIT);
+
+  it.each(["div[", "p:no-such-pseudo"])("throws SelectorError for the invalid selector %s", async (selector) => {
+    const error = await rejection(
+      fetchPage(`${server.base}/article`, config({ selector }), sessionsDir),
+    );
+    expect(error).toBeInstanceOf(SelectorError);
+    expect(error.message).toContain(selector);
+  }, LIMIT);
+
+  it("throws EngineError for an invalid URL before starting a browser", async () => {
+    vi.stubEnv("CLOAKBROWSER_BINARY_PATH", join(sessionsDir, "no-such-browser"));
+    const error = await rejection(fetchPage("not a url", config(), sessionsDir));
+    expect(error).toBeInstanceOf(EngineError);
+    expect(error.message).toBe("Invalid URL: not a url");
+  }, LIMIT);
+
+  it("throws EngineError for a session file that is not JSON", async () => {
+    writeFileSync(join(sessionsDir, "127.0.0.1.json"), "not json");
+    const error = await rejection(fetchPage(`${server.base}/article`, config(), sessionsDir));
+    expect(error).toBeInstanceOf(EngineError);
+    expect(error.message).toContain("127.0.0.1.json");
+  }, LIMIT);
+
+  it.each([
+    ["/inline.pdf", "/inline.pdf"],
+    ["/attached.pdf", "/attached.pdf"],
+    ["/check-inline", "/inline.pdf"],
+    ["/check-attached", "/attached.pdf"],
+  ])("returns the exact PDF bytes for %s", async (path, finalPath) => {
+    const url = server.base + path;
+    const result = await fetchPage(url, config(), sessionsDir);
+    if (result.kind !== "pdf") throw new Error("expected a PDF");
+    expect(result.url).toBe(url);
+    expect(result.finalUrl).toBe(server.base + finalPath);
+    expect(result.pdfBuffer.equals(PDF_BYTES)).toBe(true);
+  }, LIMIT);
+
+  it("returns the page a check leads to", async () => {
+    const result = await fetchPage(`${server.base}/check403-article`, config(), sessionsDir);
+    expect(result).toMatchObject({ kind: "html", finalUrl: `${server.base}/article` });
+    if (result.kind !== "html") throw new Error("expected HTML");
+    expect(result.html).toContain("<p>article</p>");
+  }, LIMIT);
+});

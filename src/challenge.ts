@@ -1,4 +1,4 @@
-import { JSDOM } from "jsdom";
+import { JSDOM, VirtualConsole } from "jsdom";
 
 export type ChallengeKind = "cloudflare" | "akamai" | "js-verify";
 
@@ -19,7 +19,8 @@ function isJavaScript(script: Element): boolean {
  */
 export function detectChallenge(html: string): ChallengeKind | null {
   // Default JSDOM options never run scripts or fetch resources.
-  const dom = new JSDOM(html);
+  // The default virtual console prints every unparsable style sheet to stderr.
+  const dom = new JSDOM(html, { virtualConsole: new VirtualConsole() });
   try {
     const { document } = dom.window;
     const scripts = Array.from(document.querySelectorAll("script"))

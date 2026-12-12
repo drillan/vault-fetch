@@ -1,5 +1,6 @@
 import { Readability } from "@mozilla/readability";
 import { JSDOM } from "jsdom";
+import { NoContentError } from "./errors.js";
 import type { Metadata } from "./types.js";
 
 function getMetaContent(doc: Document, selector: string): string | null {
@@ -109,14 +110,14 @@ export function extract(html: string, finalUrl: string): ExtractResult {
   const article = parseWithReadability(html, finalUrl);
 
   if (!article) {
-    throw new Error(
+    throw new NoContentError(
       "Readability failed to extract content from the page. " +
         "Try --raw to convert the full page, or --selector <css> to target specific content.",
     );
   }
 
   if (!article.content) {
-    throw new Error("Readability returned empty content for the page");
+    throw new NoContentError("Readability returned empty content for the page");
   }
 
   return {

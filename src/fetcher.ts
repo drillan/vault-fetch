@@ -1,17 +1,17 @@
+import type { Browser, BrowserContext, BrowserContextOptions, Page, Response } from "playwright-core";
 import { toContextProxy } from "./browser.js";
 import { getEngine, launchEngine } from "./engines/index.js";
-import type { BrowserContext } from "playwright-core";
-import type { FetchResult, ResolvedConfig } from "./types.js";
+import type { BrowserEngine } from "./engines/types.js";
+import { EngineError, HttpStatusError, SelectorError, errorText } from "./errors.js";
+import { isNavigatingError, isPdfContentType, openPage } from "./navigation.js";
+import type { OpenedPage } from "./navigation.js";
+import type { FetchResult, PdfFetchResult, ResolvedConfig } from "./types.js";
 import { getSessionPath, sessionExists } from "./session.js";
 
 interface BlockingOptions {
   blockImages: boolean;
   blockFonts: boolean;
   blockMedia: boolean;
-}
-
-export function isPdfContentType(contentType: string): boolean {
-  return contentType.toLowerCase().includes("application/pdf");
 }
 
 export function buildBlockedResourceTypes(options: BlockingOptions): Set<string> {
@@ -44,17 +44,107 @@ export function validatePdfBuffer(pdfBuffer: Buffer, sourceUrl: string): void {
 async function downloadPdf(
   context: BrowserContext,
   url: string,
+  pdfUrl: string,
   timeoutMs: number,
-): Promise<{ pdfBuffer: Buffer; finalUrl: string }> {
-  const apiResponse = await context.request.get(url, { timeout: timeoutMs });
+): Promise<PdfFetchResult> {
+  const apiResponse = await context.request.get(pdfUrl, { timeout: timeoutMs });
   const status = apiResponse.status();
   if (status >= 400) {
-    throw new Error(`HTTP ${status} received when downloading PDF from ${url}`);
+    throw new HttpStatusError(`HTTP ${status} received when downloading PDF from ${pdfUrl}`, status);
   }
   const pdfBuffer = Buffer.from(await apiResponse.body());
   const finalUrl = apiResponse.url();
   validatePdfBuffer(pdfBuffer, finalUrl);
-  return { pdfBuffer, finalUrl };
+  return { kind: "pdf", pdfBuffer, url, finalUrl };
+}
+
+/** Returns null when the browser hands out its PDF viewer HTML instead of the PDF. */
+async function readPdfBody(response: Response): Promise<Buffer | null> {
+  const body = await response.body();
+  try {
+    validatePdfBuffer(body, response.url());
+  } catch (error) {
+    if (error instanceof InvalidPdfDataError) return null;
+    throw error;
+  }
+  return body;
+}
+
+async function preparePage(
+  browser: Browser,
+  url: string,
+  config: ResolvedConfig,
+  sessionsDir: string,
+): Promise<{ context: BrowserContext; page: Page }> {
+  const contextOptions: BrowserContextOptions = {};
+  if (config.proxy !== null) {
+    contextOptions.proxy = toContextProxy(config.proxy);
+  }
+
+  // Load session if available and not disabled
+  if (!config.noSession && sessionExists(url, sessionsDir)) {
+    contextOptions.storageState = getSessionPath(url, sessionsDir);
+  }
+
+  const context = await browser.newContext(contextOptions);
+  const page = await context.newPage();
+
+  // Block specified resource types for faster loading
+  const blockedTypes = buildBlockedResourceTypes(config);
+  if (blockedTypes.size > 0) {
+    await page.route("**/*", async (route) => {
+      if (blockedTypes.has(route.request().resourceType())) {
+        await route.abort();
+      } else {
+        await route.continue();
+      }
+    });
+  }
+  return { context, page };
+}
+
+async function readSelected(page: Page, selector: string): Promise<string> {
+  let element;
+  try {
+    element = await page.$(selector);
+  } catch (error) {
+    if (isNavigatingError(error)) throw error;
+    // The message does not tell a bad selector from a lost page on every engine
+    // (Moli only says "DOMException"), so a query known to be valid decides.
+    await page.$("html");
+    throw new SelectorError(errorText(error), { cause: error });
+  }
+  if (!element) {
+    throw new SelectorError(`Selector not found: ${selector}`);
+  }
+  return element.innerHTML();
+}
+
+async function readPage(
+  context: BrowserContext,
+  page: Page,
+  url: string,
+  opened: Extract<OpenedPage, { kind: "page" }>,
+  engine: BrowserEngine,
+  config: ResolvedConfig,
+): Promise<FetchResult> {
+  const { response, afterChallenge } = opened;
+  const finalUrl = response.url();
+  const status = response.status();
+  if (status >= 400) {
+    throw new HttpStatusError(`HTTP ${status} received from ${finalUrl}`, status);
+  }
+
+  if (isPdfContentType(response.headers()["content-type"] ?? "")) {
+    const pdfBuffer =
+      engine.canReadPdfBody && !afterChallenge ? await readPdfBody(response) : null;
+    if (pdfBuffer === null) return downloadPdf(context, url, finalUrl, config.timeout * 1000);
+    return { kind: "pdf", pdfBuffer, url, finalUrl };
+  }
+
+  const fullHtml = await page.content();
+  const html = config.selector ? await readSelected(page, config.selector) : fullHtml;
+  return { kind: "html", html, fullHtml, url, finalUrl };
 }
 
 export async function fetchPage(
@@ -62,6 +152,9 @@ export async function fetchPage(
   config: ResolvedConfig,
   sessionsDir: string,
 ): Promise<FetchResult> {
+  if (!URL.canParse(url)) {
+    throw new EngineError(`Invalid URL: ${url}`);
+  }
   const engine = getEngine(config.engine);
   const loadResources = !(config.blockImages && config.blockFonts && config.blockMedia);
   const launched = await launchEngine(engine, {
@@ -70,106 +163,19 @@ export async function fetchPage(
   });
 
   try {
-    const contextOptions: Parameters<typeof launched.browser.newContext>[0] = {};
-    if (config.proxy !== null) {
-      contextOptions.proxy = toContextProxy(config.proxy);
-    }
-
-    // Load session if available and not disabled
-    if (!config.noSession && sessionExists(url, sessionsDir)) {
-      const sessionPath = getSessionPath(url, sessionsDir);
-      contextOptions.storageState = sessionPath;
-    }
-
-    const context: BrowserContext = await launched.browser.newContext(contextOptions);
-    const page = await context.newPage();
-
-    // Block specified resource types for faster loading
-    const blockedTypes = buildBlockedResourceTypes(config);
-    if (blockedTypes.size > 0) {
-      await page.route("**/*", async (route) => {
-        if (blockedTypes.has(route.request().resourceType())) {
-          await route.abort();
-        } else {
-          await route.continue();
-        }
-      });
-    }
-
+    const { context, page } = await preparePage(launched.browser, url, config, sessionsDir).catch(
+      (error: unknown) => {
+        throw new EngineError(errorText(error), { cause: error });
+      },
+    );
     const timeoutMs = config.timeout * 1000;
-
-    // page.goto throws "Download is starting" when the server returns
-    // Content-Disposition: attachment (common for PDF downloads).
-    // Catch this and download the PDF via the context's HTTP client.
-    let response;
-    try {
-      response = await page.goto(url, {
-        waitUntil: config.waitUntil,
-        timeout: timeoutMs,
-      });
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        error.message.includes("Download is starting")
-      ) {
-        const result = await downloadPdf(context, url, timeoutMs);
-        await context.close();
-        return { kind: "pdf", pdfBuffer: result.pdfBuffer, url, finalUrl: result.finalUrl };
-      }
-      throw error;
-    }
-
-    if (!response) {
-      throw new Error(`No response received from ${url}`);
-    }
-
-    const status = response.status();
-    if (status >= 400) {
-      throw new Error(`HTTP ${status} received from ${response.url()}`);
-    }
-
-    const finalUrl = response.url();
-    const contentType = response.headers()["content-type"] ?? "";
-
-    // Inline PDF (Content-Disposition: inline or absent).
-    // Try response.body() first; fall back to context.request if the
-    // browser returned its PDF viewer HTML instead of the actual bytes.
-    if (isPdfContentType(contentType)) {
-      if (!engine.canReadPdfBody) {
-        const result = await downloadPdf(context, finalUrl, timeoutMs);
-        await context.close();
-        return { kind: "pdf", pdfBuffer: result.pdfBuffer, url, finalUrl: result.finalUrl };
-      }
-      const body = await response.body();
-      try {
-        validatePdfBuffer(body, finalUrl);
-      } catch (error) {
-        if (!(error instanceof InvalidPdfDataError)) throw error;
-        // response.body() returned PDF viewer HTML; re-download via API
-        const result = await downloadPdf(context, finalUrl, timeoutMs);
-        await context.close();
-        return { kind: "pdf", pdfBuffer: result.pdfBuffer, url, finalUrl: result.finalUrl };
-      }
-      await context.close();
-      return { kind: "pdf", pdfBuffer: body, url, finalUrl };
-    }
-
-    const fullHtml = await page.content();
-    let html: string;
-
-    if (config.selector) {
-      const element = await page.$(config.selector);
-      if (!element) {
-        throw new Error(`Selector not found: ${config.selector}`);
-      }
-      html = await element.innerHTML();
-    } else {
-      html = fullHtml;
-    }
-
+    const opened = await openPage(page, url, { waitUntil: config.waitUntil, timeoutMs });
+    const result =
+      opened.kind === "download"
+        ? await downloadPdf(context, url, opened.url, timeoutMs)
+        : await readPage(context, page, url, opened, engine, config);
     await context.close();
-
-    return { kind: "html", html, fullHtml, url, finalUrl };
+    return result;
   } finally {
     await launched.close();
   }

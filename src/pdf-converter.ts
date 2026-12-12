@@ -1,4 +1,5 @@
 import pdf2md from "@opendocsg/pdf2md";
+import { NoContentError } from "./errors.js";
 import type { Metadata } from "./types.js";
 
 export interface PdfConvertResult {
@@ -57,7 +58,7 @@ export async function convertPdfToMarkdown(
   });
 
   if (!markdown.trim()) {
-    throw new Error("pdf2md returned empty content from the PDF");
+    throw new NoContentError("pdf2md returned empty content from the PDF");
   }
 
   // Title priority: XMP dc:title > info.Title > Markdown H1 > URL segment

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import process from "node:process";
 import { chromium } from "playwright-core";
-import { EngineError } from "../errors.js";
+import { EngineError, errorText } from "../errors.js";
 import type { BrowserEngine, LaunchOptions, LaunchedBrowser } from "./types.js";
 
 const STARTUP_TIMEOUT_MS = 10_000;
@@ -20,10 +20,6 @@ export function moliArgs(loadResources: boolean): string[] {
   const args = ["serve", "--host", "127.0.0.1", "--port", "0", "--log-level", "info", "--lazy"];
   if (loadResources) args.push("--resource");
   return args;
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 interface MoliProcess {

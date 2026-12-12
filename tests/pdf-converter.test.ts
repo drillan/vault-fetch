@@ -4,6 +4,7 @@ vi.mock("@opendocsg/pdf2md", () => ({
   default: vi.fn(),
 }));
 
+import { NoContentError } from "../src/errors.js";
 import {
   convertPdfToMarkdown,
   extractTitleFromUrl,
@@ -110,6 +111,14 @@ describe("convertPdfToMarkdown", () => {
     await expect(
       convertPdfToMarkdown(dummyBuffer, "https://example.com/doc.pdf"),
     ).rejects.toThrow("pdf2md returned empty content from the PDF");
+  });
+
+  it("throws NoContentError when pdf2md returns empty content", async () => {
+    mockPdf2mdSimple("   ");
+
+    await expect(
+      convertPdfToMarkdown(Buffer.from("dummy-pdf"), "https://example.com/doc.pdf"),
+    ).rejects.toBeInstanceOf(NoContentError);
   });
 
   it("propagates pdf2md errors", async () => {

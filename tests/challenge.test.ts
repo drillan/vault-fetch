@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { detectChallenge } from "../src/challenge.js";
 
@@ -122,5 +122,17 @@ describe("detectChallenge: two-condition kinds", () => {
   it("returns null for js-verify with only the /__verify script", () => {
     const html = page("", `<script>fetch("/__verify")</script>`);
     expect(detectChallenge(html)).toBeNull();
+  });
+});
+
+describe("detectChallenge: diagnostics", () => {
+  it("prints nothing for CSS that cannot be parsed", () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      detectChallenge(page("<style>@media { } } a { : }{</style>", "<p>x</p>"));
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
